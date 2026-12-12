@@ -36,10 +36,17 @@ export function updateRide(dt: number): void {
   cart.position.z += fz * d.speed * dt;
 
   const spin = d.speed * dt * 1.8;
-  for (const w of cart.userData.wheels as THREE.Mesh[]) w.rotation.x += spin;
-  (cart.userData.horse.userData.legs as THREE.Mesh[]).forEach((l, i) => {
-    l.rotation.x = Math.sin(G.t * 0.012 + i * Math.PI) * 0.5 * Math.min(1, d.speed / 2);
-  });
+  for (const w of cart.userData.wheels as THREE.Object3D[]) w.rotation.x += spin;
+  const horseAnim = cart.userData.horseAnim as
+    { play: (n: string, fade?: number) => void; update: (dt: number) => void; has: (n: string) => boolean } | undefined;
+  if (horseAnim) {
+    horseAnim.play(d.speed > 0.6 ? 'Gallop' : 'Idle', 0.3);
+    horseAnim.update(dt);
+  } else {
+    (cart.userData.horse.userData.legs as THREE.Object3D[]).forEach((l, i) => {
+      l.rotation.x = Math.sin(G.t * 0.012 + i * Math.PI) * 0.5 * Math.min(1, d.speed / 2);
+    });
+  }
 
   d.hitCd -= dt * 1000;
   for (const h of d.holes) {

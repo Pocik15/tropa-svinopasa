@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { TEX } from '../core/textures';
+import { spawnModel, makeAnimated, hasModel } from './models';
 
 export const lam = (opts: THREE.MeshLambertMaterialParameters) => new THREE.MeshLambertMaterial(opts);
 export const clamp = (v: number, a: number, b: number) => Math.max(a, Math.min(b, v));
@@ -30,7 +31,20 @@ export function makeIzba(x: number, z: number, ry = 0, s = 1): THREE.Group {
   return g;
 }
 
+const TREE_KEYS = ['tree1', 'tree2', 'tree3', 'pine1', 'pine2'] as const;
+
 export function makeTree(x: number, z: number, s = 1): THREE.Group {
+  // настоящая low-poly модель (CC0 Quaternius), фолбэк — процедурная
+  if (hasModel('tree1')) {
+    const r = Math.random();
+    const key = r < 0.12 ? 'deadTree' : TREE_KEYS[(Math.random() * TREE_KEYS.length) | 0];
+    const g = spawnModel(key, (2.5 + Math.random() * 1.1) * s);
+    if (g) {
+      g.position.set(x, 0, z);
+      g.rotation.y = Math.random() * Math.PI * 2;
+      return g;
+    }
+  }
   const g = new THREE.Group();
   const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.16 * s, 0.24 * s, 1.6 * s, 6), lam({ color: 0x6e431e }));
   trunk.position.y = 0.8 * s; trunk.castShadow = true;
@@ -265,10 +279,20 @@ export function makeCart(): THREE.Group {
   barrel.position.set(-0.55, FLOOR + 0.21, 0.95); barrel.castShadow = true;
   g.add(barrel);
 
-  const horse = makeHorse();
-  horse.position.set(0, 0, -2.6);
-  g.add(horse);
-  g.userData.horse = horse;
+  const horseAnim = makeAnimated('horse', 1.9);
+  if (horseAnim) {
+    const horse = horseAnim.group;
+    horse.position.set(0, 0, -2.6);
+    horse.rotation.y = Math.PI; // модель смотрит вперёд от телеги
+    g.add(horse);
+    g.userData.horse = horse;
+    g.userData.horseAnim = horseAnim;
+  } else {
+    const horse = makeHorse();
+    horse.position.set(0, 0, -2.6);
+    g.add(horse);
+    g.userData.horse = horse;
+  }
   const pigs: THREE.Group[] = [];
   for (const [px, pz] of [[-0.15, 0.2], [0.45, 0.15], [0.1, 0.6]]) {
     const p = makePig();

@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { G, scene, camera, player, refs, addFloat } from './state';
 import { lam, makeNPC, skyDome } from '../world/factories';
+import { spawnModel, makeAnimated, type AnimHandle } from '../world/models';
 import { keys } from './movement';
 import { resetAmbient, addFogCloud } from '../world/ambient';
 import { sfx } from '../core/audio';
@@ -65,6 +66,7 @@ let isCoopHost = false;
 let hostId = 0;
 let worldSeed = 1;
 let sunRef: THREE.DirectionalLight | null = null;
+let wildAnims: AnimHandle[] = [];
 
 // состояние команды (синхронизирует хост)
 let money = 60;
@@ -118,7 +120,19 @@ function face(g: THREE.Object3D, dx: number, dz: number): void {
 // ------------------------------------------------------------
 // Постройка мира
 // ------------------------------------------------------------
-function makeTree(rnd: () => number, x: number, z: number): THREE.Group {
+function makeTree(rnd: () => number, x: number, z: number, simple = false): THREE.Group {
+  // видимые деревья — настоящие glTF-модели; «simple» — силуэты для стен по краям
+  if (!simple) {
+    const r = rnd();
+    const key = r < 0.1 ? 'deadTree' : r < 0.3 ? 'pine1' : r < 0.5 ? 'pine2'
+      : ['tree1', 'tree2', 'tree3'][(rnd() * 3) | 0];
+    const m = spawnModel(key, 3 + rnd() * 1.8);
+    if (m) {
+      m.position.set(x, 0, z);
+      m.rotation.y = rnd() * Math.PI * 2;
+      return m;
+    }
+  }
   const g = new THREE.Group();
   const h = 2.6 + rnd() * 2.4;
   const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.26, h, 7), lam({ color: 0x5e4026 }));
@@ -142,8 +156,16 @@ function makeTree(rnd: () => number, x: number, z: number): THREE.Group {
   return g;
 }
 
-// куст с ягодами и пни — мелкая растительность
+// куст с ягодами и пни — мелкая растительность (glTF, фолбэк процедурный)
 function makeBush(rnd: () => number, x: number, z: number): THREE.Group {
+  const r = rnd();
+  const key = r < 0.4 ? 'bushFlowers' : r < 0.65 ? 'bush' : r < 0.85 ? 'fern' : 'flowers';
+  const m = spawnModel(key, 0.5 + rnd() * 0.45);
+  if (m) {
+    m.position.set(x, 0, z);
+    m.rotation.y = rnd() * Math.PI * 2;
+    return m;
+  }
   const g = new THREE.Group();
   for (let i = 0; i < 3; i++) {
     const b = new THREE.Mesh(new THREE.IcosahedronGeometry(0.3 + rnd() * 0.25, 1),
@@ -423,6 +445,35 @@ function buildCoopWorld(seed: number): void {
     const z = 5 - rnd() * (WORLD_LEN - 30);
     world.add(makeBush(rnd, x, z));
   }
+  // валуны и грибы у дороги
+  for (let i = 0; i < 26; i++) {
+    const isRock = rnd() < 0.6;
+    const m = spawnModel(isRock ? 'rock' : 'mushroom', isRock ? 0.5 + rnd() * 0.8 : 0.22 + rnd() * 0.16);
+    if (!m) break;
+    const side = rnd() < 0.5 ? -1 : 1;
+    m.position.set(side * (6 + rnd() * 34), 0, 5 - rnd() * (WORLD_LEN - 30));
+    m.rotation.y = rnd() * Math.PI * 2;
+    world.add(m);
+  }
+  // живность: коровы, олени, лисы (модели Quaternius, idle-анимации)
+  wildAnims = [];
+  const wildDef: [string, number, number, number, string][] = [
+    ['cow', 1.55, 14, 18, 'Eating'],
+    ['cow', 1.5, -12, -95, 'Idle'],
+    ['deer', 1.75, 16, -190, 'Idle'],
+    ['deer', 1.8, -14, -330, 'Idle'],
+    ['fox', 0.62, 9, -260, 'Idle'],
+    ['fox', 0.6, -9, -480, 'Idle']
+  ];
+  for (const [key, h, wx, wz, clip] of wildDef) {
+    const a = makeAnimated(key, h);
+    if (!a) continue;
+    a.group.position.set(wx + (rnd() - 0.5) * 4, 0, wz);
+    a.group.rotation.y = rnd() * Math.PI * 2;
+    if (a.has(clip)) a.play(clip, 0.5);
+    world.add(a.group);
+    wildAnims.push(a);
+  }
   // живая трава одним InstancedMesh
   const grassCount = 4200;
   const grassGeo = new THREE.PlaneGeometry(0.55, 0.4);
@@ -518,8 +569,8 @@ function buildCoopWorld(seed: number): void {
 
   // маскировка лысых краёв карты: стены деревьев + клубы тумана
   for (let z = 6; z > FARM_Z - 20; z -= 7) {
-    world.add(makeTree(rnd, -HALF_X - 2 - rnd() * 6, z + (rnd() - 0.5) * 5));
-    world.add(makeTree(rnd, HALF_X + 2 + rnd() * 6, z + (rnd() - 0.5) * 5));
+    world.add(makeTree(rnd, -HALF_X - 2 - rnd() * 6, z + (rnd() - 0.5) * 5, true));
+    world.add(makeTree(rnd, HALF_X + 2 + rnd() * 6, z + (rnd() - 0.5) * 5, true));
   }
   for (let z = 0; z > FARM_Z - 20; z -= 45) {
     addFogCloud(-HALF_X - 4, z, 12, 55, 0xcfc8bc, 0.5, 70, 8, 5);
@@ -1359,6 +1410,9 @@ export function coopSwitchWeapon(i: number): void {
 // ------------------------------------------------------------
 export function coopUpdate(dt: number): void {
   if (!built) return;
+
+  // idle-анимации живности
+  for (const a of wildAnims) a.update(dt);
 
   // катсцена: управление отключено
   if (cutT > 0) {

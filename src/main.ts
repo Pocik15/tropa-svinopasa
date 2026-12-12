@@ -21,6 +21,7 @@ import { feedNearestCat, CATS_GOAL } from './world/ambient';
 import { openSettings, closeSettings } from './game/settings';
 import { openConsole, closeConsole, closeUiOverlay, isUiOverlay } from './game/devconsole';
 import { updateAmbient } from './world/ambient';
+import { preloadModels, type AnimHandle } from './world/models';
 import { initMultiplayer, wireMpPanel, openMpPanel, closeMpPanel, updateMultiplayer, mpConnected, mpIsHost } from './game/multiplayer';
 import {
   startCoopHost, coopUpdate, coopAttack, coopInteract, coopJump, coopEat, coopBuyFood,
@@ -273,8 +274,7 @@ function bobPigs(): void {
 // ============================================================
 // ГЛАВНЫЙ ЦИКЛ
 // ============================================================
-buildVillage();
-ui.fade.style.opacity = '0'; // убрать чёрную шторку загрузки
+buildVillage(); // заменено на boot() внизу файла
 
 let last = 0;
 
@@ -347,8 +347,23 @@ function loop(ts: number): void {
   updateAmbient(dt);
   updateMultiplayer(dt);
   updateHud();
+
+  // лошадь в тележке: вне поездки дышит (в ride.ts — галоп/шаг)
+  if (G.state !== 'ride') {
+    const ha = refs.cart?.userData.horseAnim as AnimHandle | undefined;
+    if (ha) { ha.play('Idle'); ha.update(dt); }
+  }
+
   renderer.render(scene, camera);
   requestAnimationFrame(loop);
 }
 
-requestAnimationFrame(loop);
+// старт: сначала грузим glTF-модели (CC0 Quaternius), потом строим мир
+void (async function boot(): Promise<void> {
+  try {
+    await preloadModels();
+  } catch { /* без моделей игра идёт на процедурных */ }
+  buildVillage();
+  ui.fade.style.opacity = '0'; // убрать чёрную шторку загрузки
+  requestAnimationFrame(loop);
+})();
