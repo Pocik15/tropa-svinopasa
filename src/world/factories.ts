@@ -60,28 +60,39 @@ export function makeFenceRun(x1: number, z1: number, x2: number, z2: number, mat
   return g;
 }
 
+// Начало группы — земля под копытами
 export function makePig(): THREE.Group {
   const g = new THREE.Group();
   const pink = lam({ color: 0xf2a7b3 });
+  const dark = lam({ color: 0xd98a9a });
+  for (const [lx, lz] of [[-0.16, -0.12], [0.16, -0.12], [-0.16, 0.12], [0.16, 0.12]]) {
+    const leg = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.055, 0.16, 6), dark);
+    leg.position.set(lx, 0.08, lz); leg.castShadow = true;
+    g.add(leg);
+  }
   const body = new THREE.Mesh(new THREE.SphereGeometry(0.3, 10, 8), pink);
-  body.scale.set(1.25, 0.85, 0.9); body.castShadow = true;
+  body.scale.set(1.25, 0.85, 0.9); body.position.y = 0.34; body.castShadow = true;
   g.add(body);
   const head = new THREE.Mesh(new THREE.SphereGeometry(0.23, 10, 8), pink);
-  head.position.set(0.3, 0.06, 0);
+  head.position.set(0.3, 0.42, 0); head.castShadow = true;
   g.add(head);
   for (const ez of [-0.09, 0.09]) {
     const eye = new THREE.Mesh(new THREE.SphereGeometry(0.028, 6, 6), lam({ color: 0x2a2018 }));
-    eye.position.set(0.44, 0.13, ez);
+    eye.position.set(0.44, 0.49, ez);
     g.add(eye);
   }
   const snout = new THREE.Mesh(new THREE.CylinderGeometry(0.07, 0.08, 0.1, 8), lam({ color: 0xe2879a }));
-  snout.rotation.z = Math.PI / 2; snout.position.set(0.5, 0.05, 0);
+  snout.rotation.z = Math.PI / 2; snout.position.set(0.5, 0.41, 0);
   g.add(snout);
   for (const dz of [-0.09, 0.09]) {
     const ear = new THREE.Mesh(new THREE.ConeGeometry(0.06, 0.12, 4), pink);
-    ear.position.set(0.28, 0.24, dz);
+    ear.position.set(0.28, 0.6, dz);
     g.add(ear);
   }
+  // хвостик-крючок
+  const tail = new THREE.Mesh(new THREE.TorusGeometry(0.06, 0.018, 6, 10, Math.PI * 1.5), dark);
+  tail.position.set(-0.38, 0.42, 0); tail.rotation.y = Math.PI / 2;
+  g.add(tail);
   return g;
 }
 
@@ -176,32 +187,92 @@ export function makeHorse(): THREE.Group {
 export function makeCart(): THREE.Group {
   const g = new THREE.Group();
   const wood = lam({ map: TEX.wood });
+  const plank = lam({ map: TEX.wood, color: 0xd8b078 });
   const dark = lam({ color: 0x5a3a1a });
-  g.add(box(1.7, 0.65, 2.3, wood, 0, 1.02, 0.15));
-  g.add(box(1.5, 0.1, 2.1, dark, 0, 0.78, 0.15, false));
-  const wheels: THREE.Mesh[] = [];
-  for (const [wx, wz] of [[-0.88, -0.75], [0.88, -0.75], [-0.88, 0.85], [0.88, 0.85]]) {
-    const w = new THREE.Mesh(new THREE.CylinderGeometry(0.55, 0.55, 0.12, 14), lam({ color: 0x4a3116 }));
-    w.rotation.z = Math.PI / 2; w.position.set(wx, 0.55, wz); w.castShadow = true;
+  const iron = lam({ color: 0x3a3a40 });
+  const FLOOR = 0.72; // верх настила
+
+  // настил из отдельных досок со щелями
+  for (let i = 0; i < 6; i++)
+    g.add(box(1.7, 0.07, 0.34, plank, 0, FLOOR - 0.035, -0.97 + i * 0.41));
+
+  // рама под настилом
+  g.add(box(1.82, 0.16, 2.5, dark, 0, FLOOR - 0.15, 0.15));
+
+  // борта: по две доски с каждой стороны + угловые столбики
+  for (const sx of [-0.88, 0.88]) {
+    g.add(box(0.07, 0.34, 2.5, plank, sx, FLOOR + 0.17, 0.15));
+    g.add(box(0.07, 0.26, 2.5, plank, sx, FLOOR + 0.47, 0.15));
+  }
+  // задний борт выше, передний откидной ниже
+  g.add(box(1.6, 0.5, 0.07, plank, 0, FLOOR + 0.28, 1.43));
+  g.add(box(1.6, 0.34, 0.07, plank, 0, FLOOR + 0.2, -1.1));
+  for (const [px, pz] of [[-0.88, -1.1], [0.88, -1.1], [-0.88, 1.43], [0.88, 1.43]])
+    g.add(box(0.12, 0.75, 0.12, dark, px, FLOOR + 0.37, pz));
+
+  // скамья возницы на передке
+  g.add(box(1.3, 0.09, 0.42, plank, 0, FLOOR + 0.55, -0.72));
+  for (const bx of [-0.52, 0.52])
+    g.add(box(0.09, 0.44, 0.34, dark, bx, FLOOR + 0.3, -0.72));
+
+  // оси
+  g.add(box(2.0, 0.09, 0.09, dark, 0, 0.55, -0.75));
+  g.add(box(2.0, 0.09, 0.09, dark, 0, 0.55, 0.85));
+
+  // колёса: обод, 8 спиц, ступица
+  const wheels: THREE.Group[] = [];
+  for (const [wx, wz] of [[-0.95, -0.75], [0.95, -0.75], [-0.95, 0.85], [0.95, 0.85]]) {
+    const w = new THREE.Group();
+    const rim = new THREE.Mesh(new THREE.TorusGeometry(0.52, 0.05, 6, 18), iron);
+    rim.rotation.y = Math.PI / 2; rim.castShadow = true;
+    w.add(rim);
+    for (let i = 0; i < 8; i++) {
+      const sp = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.03, 0.96, 5), dark);
+      sp.rotation.x = (i / 8) * Math.PI * 2;
+      w.add(sp);
+    }
+    const hub = new THREE.Mesh(new THREE.CylinderGeometry(0.09, 0.09, 0.2, 8), lam({ color: 0x7a5a30 }));
+    hub.rotation.z = Math.PI / 2;
+    w.add(hub);
+    w.position.set(wx, 0.55, wz);
     wheels.push(w);
     g.add(w);
-    const hub = new THREE.Mesh(new THREE.CylinderGeometry(0.1, 0.1, 0.16, 8), lam({ color: 0x7a5a30 }));
-    hub.rotation.z = Math.PI / 2; hub.position.set(wx, 0.55, wz);
-    g.add(hub);
   }
+
+  // оглобли к лошади + ярмо поперёк хомута
   for (const sx of [-0.5, 0.5]) {
     const shaft = box(0.08, 0.08, 1.6, wood, sx, 0.85, -1.9);
     shaft.rotation.x = 0.12;
     g.add(shaft);
   }
+  g.add(box(1.2, 0.09, 0.09, dark, 0, 1.5, -2.3));
+
+  // фонарь на угловом столбике
+  const lantern = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.2, 0.14),
+    lam({ color: 0xffd97a, emissive: 0xffb040, emissiveIntensity: 0.7 }));
+  lantern.position.set(0.88, FLOOR + 0.95, 1.43);
+  g.add(lantern);
+
+  // груз: стог сена, мешки, бочка
+  const hay = new THREE.Mesh(new THREE.SphereGeometry(0.42, 8, 6), lam({ map: TEX.straw }));
+  hay.scale.set(1.2, 0.6, 0.9); hay.position.set(-0.35, FLOOR + 0.2, -0.4);
+  hay.castShadow = true;
+  g.add(hay);
+  const sack1 = makeSackMesh(); sack1.position.set(0.45, FLOOR + 0.18, 0.6);
+  const sack2 = makeSackMesh(); sack2.position.set(0.2, FLOOR + 0.18, 0.95);
+  g.add(sack1, sack2);
+  const barrel = new THREE.Mesh(new THREE.CylinderGeometry(0.2, 0.2, 0.42, 10), wood);
+  barrel.position.set(-0.55, FLOOR + 0.21, 0.95); barrel.castShadow = true;
+  g.add(barrel);
+
   const horse = makeHorse();
   horse.position.set(0, 0, -2.6);
   g.add(horse);
   g.userData.horse = horse;
   const pigs: THREE.Group[] = [];
-  for (const [px, pz] of [[-0.42, 0.75], [0.42, 0.85], [0, 0.45]]) {
+  for (const [px, pz] of [[-0.15, 0.2], [0.45, 0.15], [0.1, 0.6]]) {
     const p = makePig();
-    p.position.set(px, 1.15, pz);
+    p.position.set(px, FLOOR, pz);
     p.rotation.y = Math.random() * 6;
     g.add(p);
     pigs.push(p);
