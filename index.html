@@ -74,7 +74,25 @@
           <option value="high">Высокая</option>
         </select>
       </div>
+      <button id="btnExitMenu" class="btn">ВЫЙТИ В ГЛАВНОЕ МЕНЮ</button>
       <p class="cont">Esc — закрыть</p>
+    </div>
+
+    <div id="mp" class="panel hidden">
+      <h2>МУЛЬТИПЛЕЕР</h2>
+      <p class="keys">Все зайдите в одну сеть Radmin VPN. Хост создаёт сервер,
+        друзья вводят его IP (вида 26.x.x.x) из Radmin.</p>
+      <div class="setrow"><span>Ник</span><input type="text" id="mpName" maxlength="12" autocomplete="off"></div>
+      <div class="setrow"><span>Хост</span><button id="mpHost" class="btn">СОЗДАТЬ СЕРВЕР</button></div>
+      <div class="setrow"><span>Гость</span>
+        <input type="text" id="mpIp" placeholder="IP хоста, напр. 26.14.2.7" autocomplete="off" spellcheck="false">
+        <button id="mpJoin" class="btn">ВОЙТИ</button>
+      </div>
+      <p id="mpStatus" class="keys"></p>
+      <ul id="mpPlayers"></ul>
+      <button id="coopStart" class="btn">НАЧАТЬ КООП-ГОН</button>
+      <button id="mpBack" class="btn">НАЗАД</button>
+      <p class="cont">Esc — назад</p>
     </div>
 
     <div id="consoleBox" class="hidden">
@@ -99,6 +117,40 @@
       <button id="chMoney">+100 рублей</button>
       <button id="chPigs">+1 свинья</button>
       <p class="cont">Esc — закрыть</p>
+    </div>
+
+    <div id="coopHud" class="hidden">
+      <div id="coopBars">
+        <div class="coopbar"><span>СИЛЫ</span><div class="cooptrack"><div id="coopHp"></div></div></div>
+        <div class="coopbar"><span>ЕДА</span><div class="cooptrack"><div id="coopHunger"></div></div></div>
+      </div>
+      <div id="coopStats">
+        <span id="coopMoney"></span><span id="coopFood"></span><span id="coopAmmo"></span>
+        <span id="coopWeapon"></span><span id="coopPigs"></span>
+      </div>
+      <div id="coopHint"></div>
+      <div id="coopKeys">WASD — идти · ЛКМ — бить · E — действие · Q — поесть · R — патроны · T — грабить · 1-5 — оружие · Space — прыжок</div>
+    </div>
+    <div id="coopHurt"></div>
+
+    <div id="coopEnd" class="panel hidden">
+      <h2 id="coopEndTitle"></h2>
+      <p id="coopEndText" class="keys"></p>
+      <button id="coopEndBtn">В ГЛАВНОЕ МЕНЮ</button>
+    </div>
+
+    <div id="coopReady" class="panel hidden">
+      <h2>КООП-ГОН</h2>
+      <p class="keys">Гон по большому миру.<br>Все игроки, включая хоста, должны нажать «ГОТОВ».</p>
+      <p id="coopReadyStatus" class="keys"></p>
+      <button id="coopReadyBtn" class="btn">ГОТОВ</button>
+    </div>
+
+    <div id="coopCut" class="hidden">
+      <div class="cutbar top"></div>
+      <div class="cutbar bottom"></div>
+      <div id="cutCaption">Пробел — пропустить</div>
+      <div id="coopCutFade"></div>
     </div>
 
     <div id="fade"></div>
