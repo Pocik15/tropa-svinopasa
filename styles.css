@@ -1,0 +1,114 @@
+html, body { margin: 0; padding: 0; height: 100%; overflow: hidden; background: #0c0a08;
+  font-family: 'Segoe UI', sans-serif; }
+#wrap { position: fixed; inset: 0; }
+#wrap canvas { display: block; }
+
+#ui { position: fixed; inset: 0; pointer-events: none; color: #fff; }
+.hidden { display: none !important; }
+
+#cross { position: absolute; left: 50%; top: 50%; width: 6px; height: 6px; margin: -3px;
+  border-radius: 50%; background: rgba(255,255,255,0.85);
+  box-shadow: 0 0 3px rgba(0,0,0,0.8); }
+
+#hud { position: absolute; left: 20px; top: 16px; background: rgba(12,9,6,0.55);
+  padding: 10px 16px; border-radius: 10px; border: 1px solid rgba(200,160,90,0.4);
+  font-size: 17px; line-height: 1.5; }
+#hud b { color: #ffd97a; }
+
+#hint { position: absolute; left: 0; right: 0; bottom: 14px; text-align: center;
+  font-size: 16px; color: #e8e0d0; text-shadow: 0 1px 3px #000; }
+
+#hurt { position: absolute; inset: 0; opacity: 0; transition: opacity 0.5s;
+  background: radial-gradient(ellipse at center, rgba(255,0,0,0) 40%, rgba(180,0,0,0.55) 100%); }
+
+#floats span { position: absolute; font-size: 24px; font-weight: bold;
+  text-shadow: 0 2px 4px #000; animation: floatUp 1.5s forwards; white-space: nowrap; }
+@keyframes floatUp {
+  0% { opacity: 0; transform: translateY(20px); }
+  15% { opacity: 1; }
+  100% { opacity: 0; transform: translateY(-70px); }
+}
+
+.panel { position: absolute; left: 50%; transform: translateX(-50%); pointer-events: auto; }
+
+#dlg { bottom: 34px; width: min(860px, 92vw); background: rgba(18,13,8,0.93);
+  border: 2px solid #8a5a2b; border-radius: 14px; padding: 18px 26px 40px; cursor: pointer; }
+#dlgWho { color: #ffd97a; font-weight: bold; font-size: 19px; letter-spacing: 1px; margin-bottom: 6px; }
+#dlgText { font-size: 20px; line-height: 1.5; min-height: 60px; }
+#dlgNext { position: absolute; right: 20px; bottom: 10px; color: #ffd97a; font-size: 14px;
+  animation: blink 1.2s infinite; }
+@keyframes blink { 50% { opacity: 0.25; } }
+
+#choice { top: 14%; width: min(600px, 92vw); text-align: center; }
+#choice h2 { color: #ffd97a; font-size: 28px; text-shadow: 0 2px 6px #000; }
+#choice button { display: block; width: 100%; margin: 12px 0; padding: 15px;
+  font-size: 21px; color: #fff; background: rgba(18,13,8,0.88);
+  border: 2px solid #8a5a2b; border-radius: 12px; cursor: pointer; transition: 0.15s; }
+#choice button:hover { border-color: #ffd97a; color: #ffe9a8; background: rgba(60,42,20,0.9); }
+
+#ending, #fail, #reward { top: 12%; width: min(700px, 92vw); text-align: center; background: rgba(8,6,4,0.88);
+  border-radius: 16px; padding: 34px 30px; }
+#ending h1 { color: #ffd97a; font-size: 34px; margin: 0 0 14px; }
+#fail h1 { color: #ff9a8a; font-size: 32px; margin: 0 0 14px; }
+#reward h1 { color: #ffe08a; font-size: 40px; margin: 0 0 14px; text-shadow: 0 3px 10px #a80; }
+#ending p, #fail p, #reward p { font-size: 21px; }
+#ending .cont { color: #bbb; font-size: 18px; margin-top: 18px; }
+#ending button, #fail button { margin-top: 20px; padding: 13px 34px; font-size: 20px; color: #fff;
+  background: rgba(30,20,10,0.9); border: 2px solid #8a5a2b; border-radius: 10px; cursor: pointer; }
+#ending button:hover, #fail button:hover { border-color: #ffd97a; }
+
+#reward { pointer-events: auto; }
+#reward .cont { color: #bbb; font-size: 18px; margin-top: 14px; }
+#catPhoto { display: block; margin: 18px auto 4px; width: min(380px, 62vw);
+  border-radius: 14px; border: 4px solid #ffd97a; box-shadow: 0 6px 24px rgba(0,0,0,0.6); }
+
+#title { position: absolute; inset: 0; display: flex; flex-direction: column;
+  align-items: center; justify-content: center; pointer-events: auto;
+  background: radial-gradient(ellipse at center, rgba(10,8,5,0.25) 0%, rgba(10,8,5,0.75) 100%);
+  text-align: center; cursor: pointer; }
+#title h1 { font-size: 56px; color: #ffd97a; margin: 0; text-shadow: 0 4px 12px #000; }
+#title p { font-size: 21px; margin: 10px; text-shadow: 0 2px 4px #000; }
+#title .keys { color: #ccc; font-size: 17px; }
+#title .start { font-size: 24px; color: #fff; animation: blink 1.6s infinite; }
+#menu { display: flex; flex-direction: column; align-items: center; gap: 12px; margin-top: 26px; }
+#menu button { width: min(380px, 80vw); padding: 15px; font-size: 22px; color: #fff;
+  background: rgba(18,13,8,0.85); border: 2px solid #8a5a2b; border-radius: 12px;
+  cursor: pointer; transition: 0.15s; letter-spacing: 1px; }
+#menu button:hover { border-color: #ffd97a; color: #ffe9a8; background: rgba(60,42,20,0.9); }
+#menuMsg { min-height: 22px; color: #ffd97a !important; }
+
+#fade { position: absolute; inset: 0; background: #000; opacity: 1;
+  transition: opacity 0.65s ease; }
+
+/* ---------- настройки ---------- */
+#settings { top: 20%; width: min(460px, 90vw); text-align: center; background: rgba(8,6,4,0.9);
+  border-radius: 16px; padding: 28px 26px; pointer-events: auto; }
+#settings h2 { color: #ffd97a; margin: 0 0 18px; font-size: 28px; }
+#settings .setrow { display: flex; align-items: center; justify-content: space-between;
+  margin: 14px 0; font-size: 19px; }
+#settings input[type="range"] { width: 220px; accent-color: #ffd97a; }
+#settings select { font-size: 17px; padding: 4px 10px; border-radius: 8px;
+  background: #241a10; color: #ffe9a8; border: 1px solid #8a5a2b; }
+
+/* ---------- консоль ---------- */
+#consoleBox { position: absolute; left: 12px; bottom: 12px; width: min(520px, 80vw);
+  background: rgba(8,10,8,0.92); border: 1px solid #3a5a3a; border-radius: 10px;
+  padding: 10px; pointer-events: auto; font-family: Consolas, monospace; }
+#conLog { max-height: 180px; overflow-y: auto; color: #9ad89a; font-size: 14px;
+  line-height: 1.5; margin-bottom: 8px; white-space: pre-wrap; }
+#conInput { width: 100%; box-sizing: border-box; background: #101810; color: #cfffcf;
+  border: 1px solid #3a5a3a; border-radius: 6px; padding: 8px 10px; font-size: 15px;
+  font-family: Consolas, monospace; outline: none; }
+
+/* ---------- пароль и читы ---------- */
+#cheatPass, #cheatMenu { top: 22%; width: min(480px, 90vw); text-align: center;
+  background: rgba(10,6,14,0.92); border-radius: 16px; padding: 30px 26px; pointer-events: auto; }
+#cheatPass h2, #cheatMenu h2 { color: #d8b0ff; margin: 0 0 16px; font-size: 26px; }
+#cheatPass input { font-size: 24px; letter-spacing: 8px; text-align: center; width: 160px;
+  padding: 8px; border-radius: 8px; border: 2px solid #6a4a8a; background: #181020; color: #fff; }
+#cheatPass .err { color: #ff8a8a; min-height: 24px; margin: 10px 0 0; font-size: 16px; }
+#cheatPass .cont, #cheatMenu .cont { color: #999; font-size: 16px; margin-top: 14px; }
+#cheatMenu button { display: block; width: 100%; margin: 10px 0; padding: 12px; font-size: 19px;
+  color: #fff; background: rgba(24,14,32,0.9); border: 2px solid #6a4a8a;
+  border-radius: 10px; cursor: pointer; transition: 0.15s; }
+#cheatMenu button:hover { border-color: #d8b0ff; color: #f0e0ff; }

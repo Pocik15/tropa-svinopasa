@@ -1,0 +1,18 @@
+{
+  "appId": "ru.peresvet.tropasvinopasa",
+  "productName": "Tropa Svinopasa",
+  "directories": {
+    "output": "release",
+    "buildResources": "build"
+  },
+  "files": [
+    "dist/**/*",
+    "electron-main.cjs"
+  ],
+  "win": {
+    "target": ["portable"]
+  },
+  "portable": {
+    "artifactName": "Tropa-Svinopasa-Portable.exe"
+  }
+}

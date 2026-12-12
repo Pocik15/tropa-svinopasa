@@ -1,0 +1,295 @@
+import * as THREE from 'three';
+import { TEX } from '../core/textures';
+
+export const lam = (opts: THREE.MeshLambertMaterialParameters) => new THREE.MeshLambertMaterial(opts);
+export const clamp = (v: number, a: number, b: number) => Math.max(a, Math.min(b, v));
+export const rnd = (a: number, b: number) => a + Math.random() * (b - a);
+
+export function box(w: number, h: number, d: number, mat: THREE.Material, x: number, y: number, z: number, shadow = true): THREE.Mesh {
+  const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat);
+  m.position.set(x, y, z);
+  m.castShadow = shadow; m.receiveShadow = true;
+  return m;
+}
+
+export interface NpcOpts {
+  jacket?: number; pants?: number; skin?: number;
+  dress?: boolean; dressColor?: number;
+  fat?: boolean; hat?: 'cap' | 'beanie' | 'rich'; scarf?: boolean;
+  chain?: boolean; goldchain?: boolean;
+}
+
+export function makeIzba(x: number, z: number, ry = 0, s = 1): THREE.Group {
+  const g = new THREE.Group();
+  g.add(box(5 * s, 3 * s, 4 * s, lam({ map: TEX.wood }), 0, 1.5 * s, 0));
+  const roof = new THREE.Mesh(new THREE.ConeGeometry(4.1 * s, 2 * s, 4), lam({ map: TEX.straw }));
+  roof.position.y = 4 * s; roof.rotation.y = Math.PI / 4; roof.castShadow = true;
+  g.add(roof);
+  g.add(box(1.1, 1.1, 0.1, lam({ color: 0xffd97a, emissive: 0xffb040, emissiveIntensity: 0.6 }), 0, 1.6 * s, 2.02 * s, false));
+  g.position.set(x, 0, z); g.rotation.y = ry;
+  return g;
+}
+
+export function makeTree(x: number, z: number, s = 1): THREE.Group {
+  const g = new THREE.Group();
+  const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.16 * s, 0.24 * s, 1.6 * s, 6), lam({ color: 0x6e431e }));
+  trunk.position.y = 0.8 * s; trunk.castShadow = true;
+  g.add(trunk);
+  for (let i = 0; i < 3; i++) {
+    const f = new THREE.Mesh(new THREE.IcosahedronGeometry(0.85 * s, 0), lam({ color: i ? 0x3f7a3a : 0x4c8c44 }));
+    f.position.set((Math.random() - 0.5) * 0.5 * s, (1.9 + i * 0.55) * s, (Math.random() - 0.5) * 0.5 * s);
+    f.castShadow = true;
+    g.add(f);
+  }
+  g.position.set(x, 0, z);
+  return g;
+}
+
+export function makeFenceRun(x1: number, z1: number, x2: number, z2: number, mat: THREE.Material): THREE.Group {
+  const g = new THREE.Group();
+  const dx = x2 - x1, dz = z2 - z1;
+  const len = Math.hypot(dx, dz);
+  const n = Math.max(2, Math.round(len / 2));
+  for (let i = 0; i <= n; i++)
+    g.add(box(0.12, 1.1, 0.12, mat, x1 + dx * i / n, 0.55, z1 + dz * i / n));
+  for (const ry of [0.45, 0.85]) {
+    const r = box(len, 0.09, 0.06, mat, x1 + dx / 2, ry, z1 + dz / 2);
+    r.rotation.y = -Math.atan2(dz, dx);
+    g.add(r);
+  }
+  return g;
+}
+
+export function makePig(): THREE.Group {
+  const g = new THREE.Group();
+  const pink = lam({ color: 0xf2a7b3 });
+  const body = new THREE.Mesh(new THREE.SphereGeometry(0.3, 10, 8), pink);
+  body.scale.set(1.25, 0.85, 0.9); body.castShadow = true;
+  g.add(body);
+  const head = new THREE.Mesh(new THREE.SphereGeometry(0.23, 10, 8), pink);
+  head.position.set(0.3, 0.06, 0);
+  g.add(head);
+  for (const ez of [-0.09, 0.09]) {
+    const eye = new THREE.Mesh(new THREE.SphereGeometry(0.028, 6, 6), lam({ color: 0x2a2018 }));
+    eye.position.set(0.44, 0.13, ez);
+    g.add(eye);
+  }
+  const snout = new THREE.Mesh(new THREE.CylinderGeometry(0.07, 0.08, 0.1, 8), lam({ color: 0xe2879a }));
+  snout.rotation.z = Math.PI / 2; snout.position.set(0.5, 0.05, 0);
+  g.add(snout);
+  for (const dz of [-0.09, 0.09]) {
+    const ear = new THREE.Mesh(new THREE.ConeGeometry(0.06, 0.12, 4), pink);
+    ear.position.set(0.28, 0.24, dz);
+    g.add(ear);
+  }
+  return g;
+}
+
+export function makeNPC(opts: NpcOpts = {}): THREE.Group {
+  const g = new THREE.Group();
+  const jacket = lam({ color: opts.jacket ?? 0x414141 });
+  const pants = lam({ color: opts.pants ?? 0x2b2b2b });
+  const skin = lam({ color: opts.skin ?? 0xe0b48a });
+  if (opts.dress) {
+    const skirt = new THREE.Mesh(new THREE.ConeGeometry(0.34, 0.75, 8), lam({ color: opts.dressColor ?? 0x7a5a8a }));
+    skirt.position.y = 0.38; skirt.castShadow = true;
+    g.add(skirt);
+  } else {
+    g.add(box(0.15, 0.55, 0.18, pants, -0.11, 0.28, 0));
+    g.add(box(0.15, 0.55, 0.18, pants, 0.11, 0.28, 0));
+  }
+  const fat = opts.fat ? 1.35 : 1;
+  const torso = box(0.5 * fat, 0.58, 0.26 * fat, jacket, 0, 0.85, 0);
+  g.add(torso);
+  if (opts.fat) {
+    const belly = new THREE.Mesh(new THREE.SphereGeometry(0.24, 10, 8), jacket);
+    belly.position.set(0, 0.72, 0.08); belly.scale.set(1.2, 0.9, 1);
+    g.add(belly);
+  }
+  g.add(box(0.13, 0.5, 0.15, jacket, -0.32 * fat, 0.82, 0));
+  g.add(box(0.13, 0.5, 0.15, jacket, 0.32 * fat, 0.82, 0));
+  // чиби-голова: крупная, с глазами — казуальный «мультяшный» силуэт
+  const head = new THREE.Mesh(new THREE.SphereGeometry(0.21, 12, 10), skin);
+  head.position.y = 1.33; head.castShadow = true;
+  g.add(head);
+  for (const ex of [-0.075, 0.075]) {
+    const eye = new THREE.Mesh(new THREE.SphereGeometry(0.03, 6, 6), lam({ color: 0x2a2018 }));
+    eye.position.set(ex, 1.37, -0.185);
+    g.add(eye);
+  }
+  if (opts.hat === 'cap') {
+    g.add(box(0.36, 0.08, 0.36, lam({ color: 0x222222 }), 0, 1.55, 0, false));
+    g.add(box(0.3, 0.04, 0.16, lam({ color: 0x222222 }), 0, 1.52, 0.24, false));
+  } else if (opts.hat === 'beanie') {
+    const b = new THREE.Mesh(new THREE.SphereGeometry(0.21, 8, 6, 0, Math.PI * 2, 0, Math.PI / 2), lam({ color: 0x3a3a3a }));
+    b.position.y = 1.44;
+    g.add(b);
+  } else if (opts.hat === 'rich') {
+    const brim = box(0.56, 0.04, 0.56, lam({ color: 0x2e2438 }), 0, 1.55, 0, false);
+    g.add(brim);
+    const top = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.18, 0.3, 10), lam({ color: 0x2e2438 }));
+    top.position.y = 1.7;
+    g.add(top);
+  } else if (opts.scarf) {
+    const s = new THREE.Mesh(new THREE.ConeGeometry(0.22, 0.22, 8), lam({ color: 0xb03a5b }));
+    s.position.y = 1.18;
+    g.add(s);
+  }
+  if (opts.chain) {
+    const c = new THREE.Mesh(new THREE.TorusGeometry(0.09, 0.025, 6, 12),
+      new THREE.MeshStandardMaterial({ color: 0xcccccc, metalness: 0.8, roughness: 0.3 }));
+    c.position.set(0.4, 0.55, 0.1);
+    g.add(c);
+  }
+  if (opts.goldchain) {
+    const c = new THREE.Mesh(new THREE.TorusGeometry(0.11, 0.03, 6, 12),
+      new THREE.MeshStandardMaterial({ color: 0xffd24a, metalness: 0.9, roughness: 0.25 }));
+    c.position.set(0, 1.05, 0.16);
+    g.add(c);
+  }
+  return g;
+}
+
+export function makeHorse(): THREE.Group {
+  const g = new THREE.Group();
+  const brown = lam({ color: 0x8a5a30 });
+  const dark = lam({ color: 0x4a2f18 });
+  g.add(box(0.62, 0.72, 1.7, brown, 0, 1.25, 0));
+  const neck = box(0.3, 0.7, 0.34, brown, 0, 1.85, -0.75);
+  neck.rotation.x = 0.5;
+  g.add(neck);
+  g.add(box(0.26, 0.34, 0.6, brown, 0, 2.15, -1.15));
+  g.add(box(0.1, 0.5, 0.5, dark, 0, 1.95, -0.62, false));
+  const tail = box(0.12, 0.6, 0.14, dark, 0, 1.05, 0.95, false);
+  tail.rotation.x = 0.3;
+  g.add(tail);
+  const legs: THREE.Mesh[] = [];
+  for (const [lx, lz] of [[-0.2, -0.6], [0.2, -0.6], [-0.2, 0.6], [0.2, 0.6]]) {
+    const leg = box(0.14, 0.9, 0.16, dark, lx, 0.45, lz);
+    legs.push(leg);
+    g.add(leg);
+  }
+  g.userData.legs = legs;
+  return g;
+}
+
+export function makeCart(): THREE.Group {
+  const g = new THREE.Group();
+  const wood = lam({ map: TEX.wood });
+  const dark = lam({ color: 0x5a3a1a });
+  g.add(box(1.7, 0.65, 2.3, wood, 0, 1.02, 0.15));
+  g.add(box(1.5, 0.1, 2.1, dark, 0, 0.78, 0.15, false));
+  const wheels: THREE.Mesh[] = [];
+  for (const [wx, wz] of [[-0.88, -0.75], [0.88, -0.75], [-0.88, 0.85], [0.88, 0.85]]) {
+    const w = new THREE.Mesh(new THREE.CylinderGeometry(0.55, 0.55, 0.12, 14), lam({ color: 0x4a3116 }));
+    w.rotation.z = Math.PI / 2; w.position.set(wx, 0.55, wz); w.castShadow = true;
+    wheels.push(w);
+    g.add(w);
+    const hub = new THREE.Mesh(new THREE.CylinderGeometry(0.1, 0.1, 0.16, 8), lam({ color: 0x7a5a30 }));
+    hub.rotation.z = Math.PI / 2; hub.position.set(wx, 0.55, wz);
+    g.add(hub);
+  }
+  for (const sx of [-0.5, 0.5]) {
+    const shaft = box(0.08, 0.08, 1.6, wood, sx, 0.85, -1.9);
+    shaft.rotation.x = 0.12;
+    g.add(shaft);
+  }
+  const horse = makeHorse();
+  horse.position.set(0, 0, -2.6);
+  g.add(horse);
+  g.userData.horse = horse;
+  const pigs: THREE.Group[] = [];
+  for (const [px, pz] of [[-0.42, 0.75], [0.42, 0.85], [0, 0.45]]) {
+    const p = makePig();
+    p.position.set(px, 1.15, pz);
+    p.rotation.y = Math.random() * 6;
+    g.add(p);
+    pigs.push(p);
+  }
+  g.userData.wheels = wheels;
+  g.userData.pigs = pigs;
+  return g;
+}
+
+export function makeLamp(x: number, z: number): THREE.Group {
+  const g = new THREE.Group();
+  const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.08, 3.4, 6), lam({ color: 0x2e2a24 }));
+  pole.position.y = 1.7;
+  g.add(pole);
+  const lamp = new THREE.Mesh(new THREE.SphereGeometry(0.16, 8, 8), new THREE.MeshBasicMaterial({ color: 0xffd070 }));
+  lamp.position.y = 3.45;
+  g.add(lamp);
+  const L = new THREE.PointLight(0xffc060, 24, 20, 1.8);
+  L.position.y = 3.4;
+  g.add(L);
+  g.userData.light = L;
+  g.position.set(x, 0, z);
+  return g;
+}
+
+export function makeCloud(x: number, y: number, z: number, s: number): THREE.Group {
+  const g = new THREE.Group();
+  const mat = new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.85 });
+  for (const [ox, oy, oz, r] of [[0, 0, 0, 3], [4, 1, 0, 2.4], [-4, 0.5, 1, 2.2], [1, 1.5, -1, 2]]) {
+    const m = new THREE.Mesh(new THREE.SphereGeometry(r, 8, 6), mat);
+    m.position.set(ox * s, oy * s, oz * s);
+    m.scale.y = 0.55;
+    g.add(m);
+  }
+  g.position.set(x, y, z);
+  return g;
+}
+
+export function makeStall(x: number, z: number, ry = 0): THREE.Group {
+  const g = new THREE.Group();
+  const wood = lam({ map: TEX.wood });
+  g.add(box(2.4, 0.12, 1.3, wood, 0, 0.85, 0));
+  for (const [px, pz] of [[-1.1, -0.55], [1.1, -0.55], [-1.1, 0.55], [1.1, 0.55]])
+    g.add(box(0.1, 2.3, 0.1, wood, px, 1.15, pz));
+  const canopy = new THREE.Mesh(new THREE.BoxGeometry(2.7, 0.06, 1.7), lam({ map: TEX.canopy }));
+  canopy.position.set(0, 2.35, 0);
+  canopy.rotation.x = 0.18;
+  canopy.castShadow = true;
+  g.add(canopy);
+  for (let i = 0; i < 5; i++) {
+    const goods = new THREE.Mesh(new THREE.SphereGeometry(0.13, 8, 6),
+      lam({ color: [0xd9583b, 0xe8a83c, 0x7fae4a, 0xc97fae, 0xe8d24a][(Math.random() * 5) | 0] }));
+    goods.position.set((Math.random() - 0.5) * 1.8, 1.0, (Math.random() - 0.5) * 0.8);
+    g.add(goods);
+  }
+  g.position.set(x, 0, z); g.rotation.y = ry;
+  return g;
+}
+
+export function makeSackMesh(): THREE.Mesh {
+  const m = new THREE.Mesh(new THREE.SphereGeometry(0.22, 8, 7), lam({ color: 0xb59a6a }));
+  m.scale.set(1, 1.25, 1);
+  m.castShadow = true;
+  return m;
+}
+
+export function skyDome(top: string, mid: string): THREE.Mesh {
+  const c = document.createElement('canvas');
+  c.width = 16; c.height = 256;
+  const g = c.getContext('2d')!;
+  const gr = g.createLinearGradient(0, 0, 0, 256);
+  gr.addColorStop(0, top); gr.addColorStop(0.62, mid); gr.addColorStop(1, mid);
+  g.fillStyle = gr; g.fillRect(0, 0, 16, 256);
+  const t = new THREE.CanvasTexture(c);
+  t.colorSpace = THREE.SRGBColorSpace;
+  return new THREE.Mesh(new THREE.SphereGeometry(320, 16, 12),
+    new THREE.MeshBasicMaterial({ map: t, side: THREE.BackSide, fog: false }));
+}
+
+export function makeStars(): THREE.Points {
+  const pts: number[] = [];
+  for (let i = 0; i < 240; i++) {
+    const a = Math.random() * Math.PI * 2, e = 0.12 + Math.random() * 1.3, r = 300;
+    pts.push(r * Math.cos(e) * Math.cos(a), r * Math.sin(e), r * Math.cos(e) * Math.sin(a));
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pts, 3));
+  return new THREE.Points(g, new THREE.PointsMaterial({
+    color: 0xfff4d8, size: 1.6, sizeAttenuation: false, fog: false, transparent: true, opacity: 0.9
+  }));
+}

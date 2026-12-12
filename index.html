@@ -1,0 +1,109 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Тропа свинопаса 3D</title>
+</head>
+<body>
+  <div id="wrap"></div>
+
+  <div id="ui">
+    <div id="cross" class="hidden"></div>
+    <div id="hud" class="hidden"></div>
+    <div id="hint" class="hidden"></div>
+    <div id="hurt"></div>
+    <div id="floats"></div>
+
+    <div id="title">
+      <h1>ТРОПА СВИНОПАСА 3D</h1>
+      <p>История деревенского парня Пересвета — от первого лица</p>
+      <div id="menu">
+        <button id="btnSingle">ОДИНОЧНАЯ ИГРА</button>
+        <button id="btnMulti">МУЛЬТИПЛЕЕР</button>
+        <button id="btnSettings">НАСТРОЙКИ</button>
+      </div>
+      <p id="bestLine" class="keys"></p>
+      <p id="menuMsg" class="keys"></p>
+      <p class="start">пробел — начать</p>
+    </div>
+
+    <div id="dlg" class="panel hidden">
+      <div id="dlgWho"></div>
+      <div id="dlgText"></div>
+      <div id="dlgNext">▼ пробел / клик</div>
+    </div>
+
+    <div id="choice" class="panel hidden">
+      <h2 id="choiceTitle">АТАМАН ЛЫСЫЙ ждёт ответа</h2>
+      <button data-v="pay">1. Заплатить взнос</button>
+      <button data-v="give">2. Отдать свинью добровольно</button>
+      <button data-v="refuse">3. Отказаться — свиней не отдам!</button>
+    </div>
+
+    <div id="ending" class="panel hidden">
+      <h1 id="endTitle"></h1>
+      <p id="endText"></p>
+      <p id="endStats" class="cont" style="margin-top:14px"></p>
+      <p class="cont">Продолжение следует...</p>
+      <button id="againBtn">Заново (R)</button>
+      <button id="ngpBtn">Новая Игра+ (сложнее)</button>
+    </div>
+
+    <div id="fail" class="panel hidden">
+      <h1 id="failTitle"></h1>
+      <p id="failText"></p>
+      <button id="failBtn">Заново (пробел)</button>
+    </div>
+
+    <div id="reward" class="panel hidden">
+      <h1>РЕСПЕКТ</h1>
+      <p>Ты покормил десять котиков! Деревенские коты объявляют тебя своим человеком.</p>
+      <img id="catPhoto" alt="Уважаемый кот">
+      <p class="cont">пробел — продолжить</p>
+    </div>
+
+    <div id="settings" class="panel hidden">
+      <h2>НАСТРОЙКИ</h2>
+      <div class="setrow"><span>Музыка</span><input type="range" id="volMusic" min="0" max="100"></div>
+      <div class="setrow"><span>Звуки</span><input type="range" id="volSfx" min="0" max="100"></div>
+      <div class="setrow"><span>Графика</span>
+        <select id="gfxSel">
+          <option value="low">Низкая</option>
+          <option value="med">Средняя</option>
+          <option value="high">Высокая</option>
+        </select>
+      </div>
+      <p class="cont">Esc — закрыть</p>
+    </div>
+
+    <div id="consoleBox" class="hidden">
+      <div id="conLog"></div>
+      <input id="conInput" type="text" placeholder="команда (help)" autocomplete="off" spellcheck="false">
+    </div>
+
+    <div id="cheatPass" class="panel hidden">
+      <h2>ДОСТУП ЗАПАРОЛЕН</h2>
+      <p>Введите пароль разработчика:</p>
+      <input id="passInput" type="password" maxlength="4" autocomplete="off" inputmode="numeric">
+      <p id="passErr" class="err"></p>
+      <p class="cont">Enter — войти · Esc — назад</p>
+    </div>
+
+    <div id="cheatMenu" class="panel hidden">
+      <h2>ЧИТЫ</h2>
+      <button id="chNoclip"></button>
+      <button id="chSpeed"></button>
+      <button id="chGhost"></button>
+      <button id="chGod"></button>
+      <button id="chMoney">+100 рублей</button>
+      <button id="chPigs">+1 свинья</button>
+      <p class="cont">Esc — закрыть</p>
+    </div>
+
+    <div id="fade"></div>
+  </div>
+
+  <script type="module" src="/src/main.ts"></script>
+</body>
+</html>

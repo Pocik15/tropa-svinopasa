@@ -1,0 +1,287 @@
+import '../styles.css';
+import * as THREE from 'three';
+import {
+  G, refs, renderer, scene, camera, player, ui,
+  fadeTo, addFloat
+} from './game/state';
+import { initAudio, sfx, setMusic, updateAmbience, catSfx } from './core/audio';
+import { setDialogDispatcher, showDialog, updateDialog, advanceDialog, isDialogOpen } from './game/dialogs';
+import * as data from './game/dialogs-data';
+import { showChoice, pickChoice, showEnding, retry, restart, startNgPlus, showCatReward, closeCatReward } from './game/panels';
+import { buildVillage, buildRide, buildCity, buildMarket, buildEscape } from './game/levels';
+import { keys, jump, camFromPlayer, walkUpdate } from './game/movement';
+import { updateRide } from './game/ride';
+import { startFight, punch, updateFight } from './game/fight';
+import { updateMarket } from './game/market';
+import { startChase, throwSack, updateChase } from './game/chase';
+import { updateEscape, tryBribe } from './game/escape';
+import { updateHud } from './game/hud';
+import { checkSayings } from './game/sayings';
+import { feedNearestCat, CATS_GOAL } from './world/ambient';
+import { openSettings, closeSettings } from './game/settings';
+import { openConsole, closeConsole, closeUiOverlay, isUiOverlay } from './game/devconsole';
+import { updateAmbient } from './world/ambient';
+
+// ============================================================
+// СЦЕНАРИЙ: переходы между сценами по action из диалогов
+// ============================================================
+setDialogDispatcher(act => {
+  if (act === 'goRide') fadeTo(() => { G.state = 'ride'; buildRide(); showDialog(data.rideDialog); });
+  else if (act === 'goCity') fadeTo(() => { G.state = 'city'; buildCity(); });
+  else if (act === 'choice') showChoice('ataman', 'АТАМАН ЛЫСЫЙ ждёт ответа');
+  else if (act === 'marketChoice') showChoice('merchant', 'КУПЕЦ ждёт ответа');
+  else if (act === 'fight') startFight();
+  else if (act === 'toMarket') fadeTo(() => { G.state = 'market'; buildMarket(); });
+  else if (act === 'toChase') { G.state = 'chase'; startChase(); }
+  else if (act === 'toEscape') {
+    ui.hurt.style.opacity = '0';
+    fadeTo(() => {
+      refs.chase = null; refs.chaseHand = null;
+      G.state = 'escape';
+      buildEscape();
+      showDialog(data.escapeIntroDialog);
+    });
+  } else if (act === 'goEnding') { setMusic('feast'); showEnding(); }
+});
+
+function songFor(): 'town' | 'night' | 'market' | 'chase' {
+  if (G.state === 'chase' || G.state === 'escape') return 'chase';
+  if (G.state === 'market') return 'market';
+  if (G.state === 'city') return 'night';
+  return 'town';
+}
+
+function ambienceFor(): 'day' | 'night' | 'market' | null {
+  if (G.state === 'village' || G.state === 'ride') return 'day';
+  if (G.state === 'market') return 'market';
+  if (G.state === 'city' || G.state === 'escape' || G.state === 'chase') return 'night';
+  return null;
+}
+
+// ============================================================
+// ВВОД
+// ============================================================
+window.addEventListener('keydown', e => {
+  // ввод в поля консоли/пароля не должен дёргать игру
+  const tgt = e.target as HTMLElement | null;
+  if (tgt && tgt.tagName === 'INPUT') {
+    if (e.code === 'Escape') closeUiOverlay();
+    return;
+  }
+  keys[e.code] = true;
+  if (['Space', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(e.code)) e.preventDefault();
+  initAudio();
+  // Esc — настройки; L — консоль
+  if (e.code === 'Escape') {
+    if (G.overlay === 'settings') closeSettings();
+    else if (isUiOverlay(G.overlay)) closeUiOverlay();
+    else if (G.overlay === null) openSettings();
+    return;
+  }
+  if (e.code === 'KeyL') {
+    if (G.overlay === null) openConsole();
+    else if (G.overlay === 'console') closeConsole();
+    return;
+  }
+  if (isUiOverlay(G.overlay)) return;
+  if (G.state === 'title' && (e.code === 'Space' || e.code === 'Enter')) { startGame(); return; }
+  if (G.overlay === 'dialog' && (e.code === 'Space' || e.code === 'Enter')) { advanceDialog(); return; }
+  if (G.overlay === 'choice' && ['Digit1', 'Digit2', 'Digit3'].includes(e.code)) {
+    pickChoice((['pay', 'give', 'refuse'] as const)[+e.code.slice(5) - 1]);
+    return;
+  }
+  if (G.overlay === 'fail' && (e.code === 'Space' || e.code === 'Enter')) { retry(); return; }
+  if (G.overlay === 'ending' && e.code === 'KeyR') { restart(); return; }
+  if (G.overlay === 'reward' && (e.code === 'Space' || e.code === 'Enter')) { closeCatReward(); return; }
+  if (G.overlay === null && e.code === 'KeyF' &&
+      (G.state === 'village' || G.state === 'city' || G.state === 'market' || G.state === 'escape')) {
+    if (feedNearestCat()) {
+      addFloat('+1 котик!', '#ffd97a');
+      if (G.catsFed === CATS_GOAL) showCatReward();
+    } else {
+      addFloat('Рядом нет котика', '#e8e0d0');
+    }
+    return;
+  }
+  if (G.overlay === null && G.state === 'ride' && e.code === 'Space') jump();
+  if (G.overlay === null && G.state === 'city' && e.code === 'Space') {
+    if (refs.fight) punch(); else jump();
+  }
+  if (G.overlay === null && G.state === 'escape' && e.code === 'Space') jump();
+  if (G.overlay === null && G.state === 'escape' && e.code === 'KeyE') tryBribe();
+  if (G.overlay === null && G.state === 'chase' && e.code === 'Space') throwSack();
+});
+
+window.addEventListener('keyup', e => { keys[e.code] = false; });
+
+renderer.domElement.addEventListener('pointerdown', () => {
+  initAudio();
+  if (G.state === 'title') { startGame(); return; }
+  if (isUiOverlay(G.overlay)) return;
+  if (G.overlay === 'reward') { closeCatReward(); return; }
+  if (G.overlay !== null) return;
+  if (document.pointerLockElement !== renderer.domElement) relockSafe();
+  if (refs.fight) { punch(); return; }
+  if (G.state === 'chase') { throwSack(); return; }
+});
+
+function relockSafe(): void {
+  if (document.pointerLockElement === renderer.domElement) return;
+  try {
+    const p = renderer.domElement.requestPointerLock() as unknown as Promise<void> | undefined;
+    if (p && p.catch) p.catch(() => {});
+  } catch { /* нет поддержки */ }
+}
+
+window.addEventListener('mousemove', e => {
+  if (document.pointerLockElement === renderer.domElement && G.overlay === null) {
+    if (G.state === 'ride') refs.cart!.rotation.y -= e.movementX * 0.0016;
+    else player.yaw -= e.movementX * 0.0026;
+    player.pitch = Math.max(-1.1, Math.min(1.1, player.pitch - e.movementY * 0.0022));
+  }
+});
+
+ui.dlg.addEventListener('pointerdown', () => advanceDialog());
+ui.choice.querySelectorAll('button').forEach(b =>
+  b.addEventListener('click', () => pickChoice((b.dataset.v as 'pay' | 'give' | 'refuse'))));
+ui.againBtn.addEventListener('click', restart);
+ui.ngpBtn.addEventListener('click', startNgPlus);
+document.getElementById('failBtn')!.addEventListener('click', retry);
+
+// главное меню
+document.getElementById('btnSingle')!.addEventListener('click', () => startGame());
+document.getElementById('btnMulti')!.addEventListener('click', () => {
+  const msg = document.getElementById('menuMsg')!;
+  msg.textContent = 'Мультиплеер скоро появится — пока зови друзей поиграть рядом!';
+  sfx.thud();
+  setTimeout(() => { msg.textContent = ''; }, 3500);
+});
+document.getElementById('btnSettings')!.addEventListener('click', () => {
+  if (G.state === 'title' || G.overlay === null) openSettings();
+});
+
+// рекорд на титульном экране
+try {
+  const b = JSON.parse(localStorage.getItem('svinopas_best') || 'null') as { grade: string; timeS: number } | null;
+  let line = b ? 'Лучший результат: оценка ' + b.grade + ' · ' + Math.floor(b.timeS / 60) + ' мин ' + (b.timeS % 60) + ' с' : '';
+  if (G.ngp) line += (line ? ' · ' : '') + 'РЕЖИМ: НОВАЯ ИГРА+';
+  if (line) ui.bestLine.textContent = line;
+} catch { /* приватный режим */ }
+
+function startGame(): void {
+  if (G.state !== 'title') return;
+  sfx.select();
+  ui.title.classList.add('hidden');
+  G.state = 'village';
+  G.gameStartT = G.t;
+  fadeTo(() => { showDialog(data.villageDialog); });
+}
+
+// ============================================================
+// КАМЕРЫ ПРОСТЫХ СЦЕН
+// ============================================================
+function updateVillageCam(dt: number): void {
+  if (keys.ArrowLeft) player.yaw += 1.6 * dt;
+  if (keys.ArrowRight) player.yaw -= 1.6 * dt;
+  const fx = -Math.sin(player.yaw), fz = -Math.cos(player.yaw);
+  camera.position.set(refs.cart!.position.x - fx * 0.5, 1.95, refs.cart!.position.z - fz * 0.5);
+  camera.rotation.y = player.yaw;
+  camera.rotation.x = player.pitch;
+  if (refs.mother) refs.mother.rotation.y = -2.2 + Math.sin(G.t * 0.002) * 0.15;
+  bobPigs();
+}
+
+function updateTitleCam(dt: number): void {
+  const a = G.t * 0.00022;
+  camera.position.set(refs.cart!.position.x + Math.sin(a) * 7, 2.6, refs.cart!.position.z + Math.cos(a) * 7);
+  camera.lookAt(refs.cart!.position.x, 1.4, refs.cart!.position.z);
+  bobPigs();
+}
+
+function bobPigs(): void {
+  const cart = refs.cart!;
+  (cart.userData.pigs as THREE.Group[]).forEach((p, i) => {
+    p.position.y = 1.15 + Math.abs(Math.sin(G.t * 0.004 + i * 2)) * 0.06;
+  });
+}
+
+// ============================================================
+// ГЛАВНЫЙ ЦИКЛ
+// ============================================================
+buildVillage();
+ui.fade.style.opacity = '0'; // убрать чёрную шторку загрузки
+
+let last = 0;
+
+function loop(ts: number): void {
+  let dt = Math.min(0.05, (ts - last) / 1000 || 0.016);
+  last = ts; G.t = ts;
+  if (G.hitStop > 0) { G.hitStop -= dt; dt = Math.max(0.0005, dt * 0.07); }
+
+  if (G.state === 'title') updateTitleCam(dt);
+  else if (G.state === 'village') updateVillageCam(dt);
+  else if (G.state === 'ride' && G.overlay === null) updateRide(dt);
+  else if (G.state === 'city') {
+    if (G.overlay === null) {
+      walkUpdate(dt, -60, 8);
+      checkSayings(player.x, player.z);
+      if (!refs.fight && player.z < -16 && !isDialogOpen() && !refs.city!.metGang) {
+        refs.city!.metGang = true;
+        showDialog(data.cityDialog);
+      }
+      if (refs.fight) updateFight(dt);
+    }
+    camFromPlayer(dt);
+  } else if (G.state === 'market' && G.overlay === null) updateMarket(dt);
+  else if (G.state === 'chase' && G.overlay === null) updateChase(dt);
+  else if (G.state === 'escape') {
+    if (G.overlay === null) updateEscape(dt);
+    camFromPlayer(dt);
+  }
+  updateDialog(dt);
+  setMusic(songFor());
+  updateAmbience(dt, ambienceFor());
+
+  // окна домов подмигивают светом
+  if (refs.city?.winMats) {
+    for (let i = 0; i < refs.city.winMats.length; i++) {
+      const m = refs.city.winMats[i];
+      m.emissiveIntensity = 0.7 + Math.sin(G.t * 0.0012 + i * 2.4) * 0.12 + Math.random() * 0.06;
+    }
+  }
+
+  // светящиеся поговорки покачиваются и крутятся
+  const sayings = refs.world?.userData.sayings as { m: THREE.Mesh }[] | undefined;
+  if (sayings) {
+    for (const s of sayings) {
+      s.m.rotation.y += dt * 2;
+      s.m.position.y = 1.05 + Math.sin(G.t * 0.003) * 0.1;
+    }
+  }
+
+  // тряска + удар кулаком
+  if (G.punchT > 0) {
+    G.punchT -= dt;
+    const k = Math.sin((0.18 - G.punchT) / 0.18 * Math.PI) * 0.35;
+    camera.position.x += -Math.sin(player.yaw) * k;
+    camera.position.z += -Math.cos(player.yaw) * k;
+  }
+  if (G.shakeT > 0) {
+    G.shakeT -= dt;
+    camera.position.x += (Math.random() - 0.5) * G.shakeT * 1.6;
+    camera.position.y += (Math.random() - 0.5) * G.shakeT * 1.2;
+  }
+  if (refs.chase) {
+    for (const l of refs.city!.lamps) {
+      const L = l.userData.light as THREE.PointLight | undefined;
+      if (L) L.intensity = 24 + Math.sin(G.t * 0.02 + l.position.z) * 4 + Math.random() * 2;
+    }
+  }
+
+  updateAmbient(dt);
+  updateHud();
+  renderer.render(scene, camera);
+  requestAnimationFrame(loop);
+}
+
+requestAnimationFrame(loop);

@@ -1,0 +1,25 @@
+{
+  "name": "tropa-svinopasa",
+  "private": true,
+  "version": "1.0.0",
+  "type": "module",
+  "main": "electron-main.cjs",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "typecheck": "tsc --noEmit",
+    "preview": "vite preview",
+    "app": "electron .",
+    "desktop": "vite build && electron-builder --win portable --config electron-builder.json"
+  },
+  "dependencies": {
+    "three": "^0.160.0"
+  },
+  "devDependencies": {
+    "@types/three": "^0.160.0",
+    "electron": "^45.7.0",
+    "electron-builder": "^26.18.0",
+    "typescript": "^5.4.5",
+    "vite": "^5.2.0"
+  }
+}
