@@ -21,6 +21,12 @@ import { feedNearestCat, CATS_GOAL } from './world/ambient';
 import { openSettings, closeSettings } from './game/settings';
 import { openConsole, closeConsole, closeUiOverlay, isUiOverlay } from './game/devconsole';
 import { updateAmbient } from './world/ambient';
+import { initMultiplayer, wireMpPanel, openMpPanel, closeMpPanel, updateMultiplayer, mpConnected, mpIsHost } from './game/multiplayer';
+import {
+  startCoopHost, coopUpdate, coopAttack, coopInteract, coopJump, coopEat, coopBuyFood,
+  coopBuyAmmo, coopRob, coopSwitchWeapon, coopIsRunning, coopRestartAll,
+  coopSkipCut, coopCutsceneActive, coopGuestReady
+} from './game/coop';
 
 // ============================================================
 // СЦЕНАРИЙ: переходы между сценами по action из диалогов
@@ -52,7 +58,7 @@ function songFor(): 'town' | 'night' | 'market' | 'chase' {
 }
 
 function ambienceFor(): 'day' | 'night' | 'market' | null {
-  if (G.state === 'village' || G.state === 'ride') return 'day';
+  if (G.state === 'village' || G.state === 'ride' || G.state === 'coop') return 'day';
   if (G.state === 'market') return 'market';
   if (G.state === 'city' || G.state === 'escape' || G.state === 'chase') return 'night';
   return null;
@@ -85,6 +91,20 @@ window.addEventListener('keydown', e => {
   }
   if (isUiOverlay(G.overlay)) return;
   if (G.state === 'title' && (e.code === 'Space' || e.code === 'Enter')) { startGame(); return; }
+  // кооп-режим: свои клавиши
+  if (G.state === 'coop' && G.overlay === null) {
+    if (coopCutsceneActive()) { if (e.code === 'Space') coopSkipCut(); return; }
+    if (e.code === 'Space') { coopJump(); return; }
+    if (e.code === 'KeyE') { coopInteract(); return; }
+    if (e.code === 'KeyQ') { coopEat(); return; }
+    if (e.code === 'KeyR') { coopBuyAmmo(); return; }
+    if (e.code === 'KeyT') { coopRob(); return; }
+    if (e.code.startsWith('Digit')) {
+      const n = +e.code.slice(5) - 1;
+      if (n >= 0 && n < 5) coopSwitchWeapon(n);
+      return;
+    }
+  }
   if (G.overlay === 'dialog' && (e.code === 'Space' || e.code === 'Enter')) { advanceDialog(); return; }
   if (G.overlay === 'choice' && ['Digit1', 'Digit2', 'Digit3'].includes(e.code)) {
     pickChoice((['pay', 'give', 'refuse'] as const)[+e.code.slice(5) - 1]);
@@ -120,6 +140,12 @@ renderer.domElement.addEventListener('pointerdown', () => {
   if (isUiOverlay(G.overlay)) return;
   if (G.overlay === 'reward') { closeCatReward(); return; }
   if (G.overlay !== null) return;
+  if (G.state === 'coop') {
+    if (coopCutsceneActive()) return;
+    if (document.pointerLockElement !== renderer.domElement) relockSafe();
+    else coopAttack();
+    return;
+  }
   if (document.pointerLockElement !== renderer.domElement) relockSafe();
   if (refs.fight) { punch(); return; }
   if (G.state === 'chase') { throwSack(); return; }
@@ -128,17 +154,29 @@ renderer.domElement.addEventListener('pointerdown', () => {
 function relockSafe(): void {
   if (document.pointerLockElement === renderer.domElement) return;
   try {
-    const p = renderer.domElement.requestPointerLock() as unknown as Promise<void> | undefined;
+    // unadjustedMovement — без системного ускорения мыши, одинаково на всех машинах
+    const p = (renderer.domElement as HTMLCanvasElement & {
+      requestPointerLock: (o?: { unadjustedMovement: boolean }) => Promise<void> | undefined;
+    }).requestPointerLock({ unadjustedMovement: true }) as unknown as Promise<void> | undefined;
     if (p && p.catch) p.catch(() => {});
-  } catch { /* нет поддержки */ }
+  } catch { /* старые браузеры */ }
 }
 
+// защита от срыва мыши: после захвата первый event часто прыгает,
+// а мыши с высоким polling шлют гигантские дельты — режем их
+let skipMove = false;
+document.addEventListener('pointerlockchange', () => {
+  if (document.pointerLockElement === renderer.domElement) skipMove = true;
+});
 window.addEventListener('mousemove', e => {
-  if (document.pointerLockElement === renderer.domElement && G.overlay === null) {
-    if (G.state === 'ride') refs.cart!.rotation.y -= e.movementX * 0.0016;
-    else player.yaw -= e.movementX * 0.0026;
-    player.pitch = Math.max(-1.1, Math.min(1.1, player.pitch - e.movementY * 0.0022));
-  }
+  if (document.pointerLockElement !== renderer.domElement || G.overlay !== null) return;
+  if (skipMove) { skipMove = false; return; }
+  const MAX = 120;
+  const dx = Math.max(-MAX, Math.min(MAX, e.movementX));
+  const dy = Math.max(-MAX, Math.min(MAX, e.movementY));
+  if (G.state === 'ride') refs.cart!.rotation.y -= dx * 0.0016;
+  else player.yaw -= dx * 0.0026;
+  player.pitch = Math.max(-1.1, Math.min(1.1, player.pitch - dy * 0.0022));
 });
 
 ui.dlg.addEventListener('pointerdown', () => advanceDialog());
@@ -151,13 +189,40 @@ document.getElementById('failBtn')!.addEventListener('click', retry);
 // главное меню
 document.getElementById('btnSingle')!.addEventListener('click', () => startGame());
 document.getElementById('btnMulti')!.addEventListener('click', () => {
-  const msg = document.getElementById('menuMsg')!;
-  msg.textContent = 'Мультиплеер скоро появится — пока зови друзей поиграть рядом!';
   sfx.thud();
-  setTimeout(() => { msg.textContent = ''; }, 3500);
+  openMpPanel();
+});
+wireMpPanel();
+document.getElementById('coopStart')!.addEventListener('click', () => {
+  if (!mpConnected()) {
+    document.getElementById('mpStatus')!.textContent = 'Сначала создайте сервер или подключитесь к другу';
+    return;
+  }
+  if (!mpIsHost()) {
+    document.getElementById('mpStatus')!.textContent = 'Кооп-гон начинает только хост сервера';
+    return;
+  }
+  closeMpPanel();
+  startCoopHost();
+});
+document.getElementById('coopEndBtn')!.addEventListener('click', () => coopRestartAll());
+document.getElementById('coopReadyBtn')!.addEventListener('click', () => coopGuestReady());
+// после подключения к серверу — тихий старт без сюжетного диалога
+initMultiplayer(() => {
+  if (G.state !== 'title') return;
+  sfx.select();
+  ui.title.classList.add('hidden');
+  G.state = 'village';
+  G.gameStartT = G.t;
+  fadeTo(() => { /* лобби: ждём начала кооп-гона */ });
 });
 document.getElementById('btnSettings')!.addEventListener('click', () => {
   if (G.state === 'title' || G.overlay === null) openSettings();
+});
+// выход в главное меню из Esc-панели: перезапуск приложения — самый надёжный сброс
+document.getElementById('btnExitMenu')!.addEventListener('click', () => {
+  if (G.state === 'title') { closeSettings(); return; }
+  location.reload();
 });
 
 // рекорд на титульном экране
@@ -201,7 +266,7 @@ function updateTitleCam(dt: number): void {
 function bobPigs(): void {
   const cart = refs.cart!;
   (cart.userData.pigs as THREE.Group[]).forEach((p, i) => {
-    p.position.y = 1.15 + Math.abs(Math.sin(G.t * 0.004 + i * 2)) * 0.06;
+    p.position.y = 0.72 + Math.abs(Math.sin(G.t * 0.004 + i * 2)) * 0.06;
   });
 }
 
@@ -219,6 +284,7 @@ function loop(ts: number): void {
   if (G.hitStop > 0) { G.hitStop -= dt; dt = Math.max(0.0005, dt * 0.07); }
 
   if (G.state === 'title') updateTitleCam(dt);
+  else if (G.state === 'coop') coopUpdate(dt);
   else if (G.state === 'village') updateVillageCam(dt);
   else if (G.state === 'ride' && G.overlay === null) updateRide(dt);
   else if (G.state === 'city') {
@@ -279,6 +345,7 @@ function loop(ts: number): void {
   }
 
   updateAmbient(dt);
+  updateMultiplayer(dt);
   updateHud();
   renderer.render(scene, camera);
   requestAnimationFrame(loop);
