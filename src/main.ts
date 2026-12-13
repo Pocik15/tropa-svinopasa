@@ -26,7 +26,7 @@ import { initMultiplayer, wireMpPanel, openMpPanel, closeMpPanel, updateMultipla
 import {
   startCoopHost, coopUpdate, coopAttack, coopInteract, coopJump, coopEat, coopBuyFood,
   coopBuyAmmo, coopRob, coopSwitchWeapon, coopIsRunning, coopRestartAll,
-  coopSkipCut, coopCutsceneActive, coopGuestReady
+  coopSkipCut, coopCutsceneActive, coopGuestReady, coopDebugSolo
 } from './game/coop';
 
 // ============================================================
@@ -348,6 +348,11 @@ function loop(ts: number): void {
   updateMultiplayer(dt);
   updateHud();
 
+  // небо-купол и звёзды следуют за камерой: иначе на длинных картах
+  // игрок выходит из купола и за его краем видна чёрная пустота
+  if (refs.sky) refs.sky.position.set(camera.position.x, 0, camera.position.z);
+  if (refs.stars) refs.stars.position.set(camera.position.x, 0, camera.position.z);
+
   // лошадь в тележке: вне поездки дышит (в ride.ts — галоп/шаг)
   if (G.state !== 'ride') {
     const ha = refs.cart?.userData.horseAnim as AnimHandle | undefined;
@@ -360,10 +365,51 @@ function loop(ts: number): void {
 
 // старт: сначала грузим glTF-модели (CC0 Quaternius), потом строим мир
 void (async function boot(): Promise<void> {
+  const dlog0 = (m: string): void => { (window as unknown as { tropaLog?: (s: string) => void }).tropaLog?.(m); };
+  const dbg = new URLSearchParams(location.search).has('blob');
+  if (dbg) dlog0('DEBUG boot enter');
   try {
     await preloadModels();
-  } catch { /* без моделей игра идёт на процедурных */ }
+    if (dbg) dlog0('DEBUG models loaded');
+  } catch {
+    if (dbg) dlog0('DEBUG models failed');
+  }
   buildVillage();
   ui.fade.style.opacity = '0'; // убрать чёрную шторку загрузки
   requestAnimationFrame(loop);
+
+  // отладка чёрной кляксы: ?blob — сольный кооп + скан сцены, лог в файл
+  if (dbg) {
+    const dlog = (m: string): void => { console.log(m); (window as unknown as { tropaLog?: (s: string) => void }).tropaLog?.(m); };
+    dlog('DEBUG blob mode, coop start');
+    let beat = 0;
+    const pulse = setInterval(() => { beat++; dlog('DEBUG pulse ' + beat); if (beat > 20) clearInterval(pulse); }, 500);
+    window.addEventListener('error', e => dlog('ERRWIN: ' + e.message));
+    window.addEventListener('unhandledrejection', e => dlog('ERRREJ: ' + String(e.reason)));
+    setTimeout(() => {
+      try { coopDebugSolo(); } catch (e) { dlog('ERR coopDebugSolo: ' + String(e)); }
+      try { coopSkipCut(); } catch (e) { dlog('ERR coopSkipCut: ' + String(e)); }
+      setTimeout(() => {
+        dlog('DEBUG scan begin');
+        scene.traverse(o => {
+          const m = o as THREE.Mesh;
+          if (!m.isMesh || !m.geometry) return;
+          m.geometry.computeBoundingSphere();
+          const bs = m.geometry.boundingSphere;
+          if (!bs) return;
+          const wr = bs.radius * m.getWorldScale(new THREE.Vector3()).x;
+          if (wr < 6) return;
+          const p = m.getWorldPosition(new THREE.Vector3());
+          const mat = m.material as THREE.MeshLambertMaterial;
+          const col = mat && mat.color ? '#' + mat.color.getHexString() : '?';
+          dlog('BLOB r=' + wr.toFixed(1)
+            + ' pos=' + p.x.toFixed(0) + ',' + p.y.toFixed(0) + ',' + p.z.toFixed(0)
+            + ' mat=' + (mat ? mat.type + ':' + col : 'null')
+            + ' map=' + (mat && mat.map ? (mat.map.image ? 'ok' : 'EMPTY') : 'none')
+            + ' ' + (m.name || '(noname)'));
+        });
+        dlog('DEBUG scan end');
+      }, 2500);
+    }, 1500);
+  }
 })();

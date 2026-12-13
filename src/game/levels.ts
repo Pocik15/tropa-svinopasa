@@ -11,25 +11,30 @@ import type { Guard, Box } from './state';
 import {
   resetAmbient, addChicken, addBirds, addButterfly, addSmoke, addWindmill,
   addWell, addHaystack, addScarecrow, addBarrel, addCrate,
-  addFireflies, addMoths, addCat, addPedestrian, addBush, addFlowerPatch, addMist
+  addFireflies, addMoths, addCat, addPedestrian, addBush, addFlowerPatch, addFogCloud
 } from '../world/ambient';
 
 // ============================================================
-// Туманная стена — плотная пелена цвета тумана на краях карты
+// Туманная стена на краю карты: стопка мягких клубов —
+// плотная в центре, тающая по краям, без жёстких границ
 // ============================================================
 function fogWall(w: number, h: number, x: number, y: number, z: number, color: number, ry = 0): void {
-  const m = new THREE.Mesh(new THREE.PlaneGeometry(w, h),
-    new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.97, fog: false, depthWrite: false }));
-  m.position.set(x, y, z);
-  m.rotation.y = ry;
-  refs.world!.add(m);
-  // второй слой поглубже — туман «толстеет»
-  const m2 = new THREE.Mesh(new THREE.PlaneGeometry(w * 1.15, h * 1.15),
-    new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.8, fog: false, depthWrite: false }));
-  m2.position.set(x, y, z);
-  m2.rotation.y = ry;
-  m2.translateZ(-2.5);
-  refs.world!.add(m2);
+  const layers: [number, number, number, number][] = [
+    [w * 1.35, h * 1.25, -4, 0.5],
+    [w * 1.0, h * 1.0, 0, 0.75],
+    [w * 0.65, h * 0.7, 4, 0.95]
+  ];
+  for (const [sw, sh, oz, op] of layers) {
+    const m = new THREE.Mesh(new THREE.PlaneGeometry(sw, sh),
+      new THREE.MeshBasicMaterial({
+        map: TEX.fogSheet, color, transparent: true, opacity: op,
+        fog: false, depthWrite: false
+      }));
+    m.position.set(x, y, z);
+    m.rotation.y = ry;
+    m.translateZ(oz);
+    refs.world!.add(m);
+  }
 }
 
 // ============================================================
@@ -58,8 +63,8 @@ function makeTextSign(text: string, w: number, h: number, x: number, y: number, 
 export function buildVillage(): void {
   clearWorld();
   resetAmbient();
-  scene.fog = new THREE.Fog(0xcfe8f0, 10, 60);
-  refs.world!.add(skyDome('#5aa8d0', '#cfe8f0'));
+  scene.fog = new THREE.FogExp2(0xcfe8f0, 0.042);
+  refs.sky = skyDome('#5aa8d0', '#cfe8f0'); refs.world!.add(refs.sky);
   refs.world!.add(new THREE.HemisphereLight(0xbfdfff, 0x5a7a44, 0.9));
   const sun = new THREE.DirectionalLight(0xfff2d0, 2.2);
   sun.position.set(18, 26, 10);
@@ -124,8 +129,8 @@ export function buildVillage(): void {
   fogWall(70, 40, 0, 12, 20, 0xcfe8f0, Math.PI);
   fogWall(70, 40, -24, 12, -3, 0xcfe8f0, Math.PI / 2);
   fogWall(70, 40, 24, 12, -3, 0xcfe8f0, -Math.PI / 2);
-  addMist(0, -6, 30, 24, 0xd8ecf0, 0.16, 4);
-  addMist(-9, 3, 14, 12, 0xd8ecf0, 0.12, 2);
+  addFogCloud(0, -6, 34, 26, 0xdcecf0, 0.4, 150, 6, 3);
+  addFogCloud(-9, 3, 16, 14, 0xdcecf0, 0.3, 70, 5, 2.4);
   sfx.neigh();
 }
 
@@ -135,8 +140,8 @@ export function buildVillage(): void {
 export function buildRide(): void {
   clearWorld();
   resetAmbient();
-  scene.fog = new THREE.Fog(0xd8ecd8, 12, 65);
-  refs.world!.add(skyDome('#5aa8d0', '#d8ecd8'));
+  scene.fog = new THREE.FogExp2(0xd8ecd8, 0.04);
+  refs.sky = skyDome('#5aa8d0', '#d8ecd8'); refs.world!.add(refs.sky);
   refs.world!.add(new THREE.HemisphereLight(0xcfe8ff, 0x6a9c49, 0.95));
   const sun = new THREE.DirectionalLight(0xfff2d0, 2.0);
   sun.position.set(14, 30, 6);
@@ -205,7 +210,8 @@ export function buildRide(): void {
   fogWall(120, 50, 0, 16, 26, 0xd8ecd8, Math.PI);
   fogWall(90, 40, -34, 14, -140, 0xd8ecd8, Math.PI / 2);
   fogWall(90, 40, 34, 14, -140, 0xd8ecd8, -Math.PI / 2);
-  for (const mz of [10, -60, -130, -200, -270]) addMist(0, mz, 26, 20, 0xe0f0e0, 0.15, 2);
+  for (const mz of [10, -60, -130, -200, -270]) addFogCloud(0, mz, 30, 26, 0xdfeee0, 0.38, 110, 6, 3);
+  addFogCloud(0, -296, 50, 20, 0xdfeee0, 0.45, 100, 7, 4);
 }
 
 // ============================================================
@@ -214,9 +220,9 @@ export function buildRide(): void {
 export function buildStreetScene(kind: 'city' | 'escape'): void {
   clearWorld();
   resetAmbient();
-  scene.fog = new THREE.Fog(0x4a4270, 7, 42);
-  refs.world!.add(skyDome('#2a2750', '#a87e8e'));
-  refs.world!.add(makeStars());
+  scene.fog = new THREE.FogExp2(0x4a4270, 0.055);
+  refs.sky = skyDome('#2a2750', '#a87e8e'); refs.world!.add(refs.sky);
+  refs.stars = makeStars(); refs.world!.add(refs.stars);
   refs.world!.add(new THREE.HemisphereLight(0x9a90c8, 0x3a3244, 0.72));
   const moonLight = new THREE.DirectionalLight(0xafa0d8, 0.95);
   moonLight.position.set(-12, 22, -8);
@@ -251,10 +257,14 @@ export function buildStreetScene(kind: 'city' | 'escape'): void {
   refs.world!.add(box(4.4, 6.4, 2.3, lam({ color: 0x241d2c }), 0, 3.2, -118, false));
 
   if (kind === 'city') {
+    // вывеска висит на стене ближайшего дома (внутренняя грань правого ряда — x=8.5)
     const sign = new THREE.Mesh(new THREE.PlaneGeometry(3, 1.1), new THREE.MeshBasicMaterial({ map: TEX.sign }));
-    sign.position.set(3.9, 4.2, -34);
+    sign.position.set(8.46, 4.2, -34);
     sign.rotation.y = -Math.PI / 2;
     refs.world!.add(sign);
+    // кронштейны, на которых держится вывеска
+    refs.world!.add(box(1.2, 0.08, 0.08, lam({ color: 0x2e2838 }), 7.86, 4.6, -33.6));
+    refs.world!.add(box(1.2, 0.08, 0.08, lam({ color: 0x2e2838 }), 7.86, 3.8, -34.4));
   }
   const lamps: THREE.Group[] = [];
   for (const lz of [0, -18, -36, -54, -72, -90]) {
@@ -299,7 +309,7 @@ export function buildStreetScene(kind: 'city' | 'escape'): void {
   // туман: плотная пелена у обоих концов улицы
   fogWall(36, 24, 0, 9, -117, 0x4a4270);
   fogWall(36, 24, 0, 9, 10, 0x4a4270, Math.PI);
-  for (const mz of [0, -25, -50, -75, -100]) addMist(0, mz, 16, 14, 0x5a5278, 0.18, 2);
+  for (const mz of [0, -25, -50, -75, -100]) addFogCloud(0, mz, 20, 22, 0x5e5680, 0.4, 90, 5.5, 2.8);
 }
 
 // ============================================================
@@ -339,9 +349,9 @@ export function buildCity(): void {
 export function buildMarket(): void {
   clearWorld();
   resetAmbient();
-  scene.fog = new THREE.Fog(0x503a50, 9, 48);
-  refs.world!.add(skyDome('#2a2344', '#b07878'));
-  refs.world!.add(makeStars());
+  scene.fog = new THREE.FogExp2(0x503a50, 0.05);
+  refs.sky = skyDome('#2a2344', '#b07878'); refs.world!.add(refs.sky);
+  refs.stars = makeStars(); refs.world!.add(refs.stars);
   refs.world!.add(new THREE.HemisphereLight(0xc098b0, 0x4a3644, 0.8));
   const moonLight = new THREE.DirectionalLight(0xd8a8a0, 0.85);
   moonLight.position.set(-14, 24, -10);
@@ -516,7 +526,7 @@ export function buildMarket(): void {
   fogWall(56, 30, 0, 12, -80, 0x503a50);
   fogWall(60, 24, -27, 10, -37, 0x503a50, Math.PI / 2);
   fogWall(60, 24, 27, 10, -37, 0x503a50, -Math.PI / 2);
-  for (const mz of [-8, -24, -40, -56, -70]) addMist(0, mz, 22, 16, 0x6a5472, 0.16, 2);
+  for (const mz of [-8, -24, -40, -56, -70]) addFogCloud(0, mz, 26, 20, 0x6a5472, 0.4, 90, 5.5, 3);
 
   player.x = 0; player.z = 4; player.yaw = 0; player.pitch = 0; player.vy = 0; player.y = 1.7;
 }

@@ -3,9 +3,9 @@ import * as THREE from 'three';
 // ============================================================
 // ТИПЫ
 // ============================================================
-export type GameState = 'title' | 'village' | 'ride' | 'city' | 'market' | 'chase' | 'escape';
+export type GameState = 'title' | 'village' | 'ride' | 'city' | 'market' | 'chase' | 'escape' | 'coop';
 export type Overlay = null | 'dialog' | 'choice' | 'ending' | 'fail' | 'reward'
-  | 'settings' | 'console' | 'cheatpass' | 'cheatmenu';
+  | 'settings' | 'console' | 'cheatpass' | 'cheatmenu' | 'mp';
 export type GfxQuality = 'low' | 'med' | 'high';
 
 /** Читы (открываются через консоль: L → cheat → пароль). */
@@ -102,6 +102,8 @@ export const baseY = () => (G.state === 'ride' ? 1.95 : 1.7);
 
 export const refs = {
   world: null as THREE.Group | null,
+  sky: null as THREE.Mesh | null,
+  stars: null as THREE.Points | null,
   cart: null as THREE.Group | null,
   mother: null as THREE.Group | null,
   ride: null as RideData | null,
@@ -202,7 +204,13 @@ let hadLock = false;
 export function relock(): void {
   if (document.pointerLockElement === renderer.domElement) return;
   try {
-    const p = renderer.domElement.requestPointerLock() as unknown as Promise<void> | undefined;
+    // unadjustedMovement — без системного ускорения мыши
+    const el = renderer.domElement as HTMLCanvasElement & {
+      requestPointerLock: (o?: { unadjustedMovement: boolean }) => Promise<void> | undefined;
+    };
+    let p: Promise<void> | undefined;
+    try { p = el.requestPointerLock({ unadjustedMovement: true }); }
+    catch { p = el.requestPointerLock(); }
     if (p && p.catch) p.catch(() => { /* без жеста пользователя не выйдет — покажем подсказку */ });
   } catch { /* старые браузеры */ }
 }

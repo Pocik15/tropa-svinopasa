@@ -19,7 +19,9 @@ function createWindow() {
     autoHideMenuBar: true,
     webPreferences: { contextIsolation: true, preload: path.join(__dirname, 'preload.cjs') }
   });
-  win.loadURL('app://game/index.html');
+  // отладочный флаг из аргументов прокидывается в страницу (?blob)
+  const dbg = process.argv.includes('--blob') ? '?blob=1' : '';
+  win.loadURL('app://game/index.html' + dbg);
 }
 
 // ============================================================
@@ -129,6 +131,9 @@ function stopServer() {
 
 ipcMain.handle('mp:start', (_e, port) => startServer(+port || 25565));
 ipcMain.handle('mp:stop', () => stopServer());
+ipcMain.on('dbg:log', (_e, msg) => {
+  try { require('fs').appendFileSync(path.join(__dirname, 'debug.log'), msg + '\n'); } catch { /* ignore */ }
+});
 
 app.whenReady().then(() => {
   const fs = require('fs');

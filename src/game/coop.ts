@@ -554,7 +554,8 @@ function buildCoopWorld(seed: number): void {
 
   // туман (тот же сайлен-хилловский) + небо и свет
   scene.fog = new THREE.FogExp2(0xcfc8bc, 0.0075);
-  world.add(skyDome('#8fb4cc', '#d8ccb8'));
+  refs.sky = skyDome('#8fb4cc', '#d8ccb8', '#cfc8bc');
+  world.add(refs.sky);
   world.add(new THREE.HemisphereLight(0xcfe0e8, 0x7a8a4a, 0.95));
   const sun = new THREE.DirectionalLight(0xffe8c0, 2.0);
   sun.position.set(-25, 45, 15);
@@ -1602,3 +1603,9 @@ export function coopRestartAll(): void {
 
 // хук сетевых сообщений подключается один раз при загрузке модуля
 setMpMessageHook(coopNetHook);
+
+/** Отладка: сольный вход в кооп без сервера (?blob в URL). */
+export function coopDebugSolo(): void {
+  if (built) return;
+  beginCoop(true, 777);
+}

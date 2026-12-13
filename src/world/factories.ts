@@ -363,12 +363,14 @@ export function makeSackMesh(): THREE.Mesh {
   return m;
 }
 
-export function skyDome(top: string, mid: string): THREE.Mesh {
+export function skyDome(top: string, mid: string, horizon?: string): THREE.Mesh {
   const c = document.createElement('canvas');
   c.width = 16; c.height = 256;
   const g = c.getContext('2d')!;
   const gr = g.createLinearGradient(0, 0, 0, 256);
-  gr.addColorStop(0, top); gr.addColorStop(0.62, mid); gr.addColorStop(1, mid);
+  const hz = horizon || mid;
+  // горизонт (экватор сферы ~50%) уходит в цвет тумана — без резкой границы
+  gr.addColorStop(0, top); gr.addColorStop(0.42, mid); gr.addColorStop(0.5, hz); gr.addColorStop(1, hz);
   g.fillStyle = gr; g.fillRect(0, 0, 16, 256);
   const t = new THREE.CanvasTexture(c);
   t.colorSpace = THREE.SRGBColorSpace;
