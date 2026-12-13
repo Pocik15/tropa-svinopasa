@@ -132,7 +132,9 @@ function stopServer() {
 ipcMain.handle('mp:start', (_e, port) => startServer(+port || 25565));
 ipcMain.handle('mp:stop', () => stopServer());
 ipcMain.on('dbg:log', (_e, msg) => {
-  try { require('fs').appendFileSync(path.join(__dirname, 'debug.log'), msg + '\n'); } catch { /* ignore */ }
+  // userData доступен на запись и в упакованном приложении (asar — read-only)
+  try { require('fs').appendFileSync(path.join(app.getPath('userData'), 'debug.log'), msg + '\n'); } catch { /* ignore */
+  }
 });
 
 app.whenReady().then(() => {
