@@ -872,10 +872,12 @@ export function coopNetHook(m: Record<string, unknown>): void {
     beginCoop(false, m.seed as number);
   } else if (t === 'cpoll') {
     // хост собирает готовность — показываем вопрос (кто уже готов, того не дёргаем)
-    if (built || selfReady) return;
+    if (built) return;
+    if (selfReady) { mpSendMsg({ t: 'cready' }); return; } // повторяем до старта: раннее «готово» могло прийти до лобби хоста
     document.getElementById('coopReady')?.classList.remove('hidden');
   } else if (t === 'cready') {
-    if (isCoopHost) { readySet.add(m.from as number); checkAllReady(); }
+    // в лобби beginCoop ещё не звали (isCoopHost=false) — роль хоста берём из mp-слоя
+    if (mpIsHost()) { readySet.add(m.from as number); checkAllReady(); }
   } else if (t === 'cs') {
     if (isCoopHost || !built) return;
     applyHostState(m);
