@@ -286,7 +286,6 @@ function buildCoopWorld(seed: number): void {
     ties.setMatrixAt(i, m4);
   }
   world.add(ties);
-  addO(-2.4, 2.4, RAIL_Z - 0.4, RAIL_Z + 0.4);
   // товарный поезд (декорация)
   for (let i = 0; i < 7; i++) {
     const car = new THREE.Mesh(new THREE.BoxGeometry(3, 3.2, 11), lam({ color: [0x7a3a2a, 0x3a5a3a, 0x5a5a6a][i % 3] }));
@@ -294,7 +293,8 @@ function buildCoopWorld(seed: number): void {
     car.castShadow = true;
     world.add(car);
   }
-  addO(-2, 2, RAIL_Z - 2, RAIL_Z + 45);
+  // коллизия поезда точно по вагонам (x ±1.7, z от носа до хвоста), а не стеной перед ним
+  addO(-1.7, 1.7, RAIL_Z - 68.5, RAIL_Z + 13);
   // переезд
   const cross = new THREE.Mesh(new THREE.BoxGeometry(0.3, 1.6, 0.3), lam({ color: 0xd8d0b8 }));
   cross.position.set(6, 0.8, RAIL_Z + 3);
