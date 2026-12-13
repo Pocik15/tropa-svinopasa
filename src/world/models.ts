@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { clone as skeletonClone } from 'three/examples/jsm/utils/SkeletonUtils.js';
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 
 // ============================================================
 // Реестр glTF-моделей (CC0-паки Quaternius: nature + animals).
@@ -62,6 +63,56 @@ export async function preloadModels(): Promise<void> {
 
 export function hasModel(key: string): boolean {
   return cache.has(key);
+}
+
+/**
+ * Слитая геометрия модели (все меши одним буфером) — для InstancedMesh.
+  Низ геометрии прижат к y=0. map — текстура первого материала.
+ */
+export function getMergedGeometry(key: string):
+  { geo: THREE.BufferGeometry; map: THREE.Texture | null; h: number } | null {
+  const e = cache.get(key);
+  if (!e) return null;
+  const geos: THREE.BufferGeometry[] = [];
+  let map: THREE.Texture | null = null;
+  e.scene.updateMatrixWorld(true);
+  e.scene.traverse(o => {
+    const m = o as THREE.Mesh;
+    if (!m.isMesh || !m.geometry) return;
+    const g = m.geometry.clone();
+    g.applyMatrix4(m.matrixWorld);
+    // модели Quaternius используют только position/normal/uv — лишнее мешает слиянию
+    for (const name of Object.keys(g.attributes)) {
+      if (name !== 'position' && name !== 'normal' && name !== 'uv') g.deleteAttribute(name);
+    }
+    for (const name of Object.keys(g.morphAttributes)) delete g.morphAttributes[name];
+    geos.push(g);
+    const mat = m.material as THREE.MeshStandardMaterial;
+    if (!map && mat && mat.map) map = mat.map;
+  });
+  if (geos.length === 0) return null;
+  // выравниваем атрибуты и индексы — mergeGeometries требует одинаковый набор
+  const attrs = new Set<string>();
+  geos.forEach(g => Object.keys(g.attributes).forEach(a => attrs.add(a)));
+  geos.forEach(g => {
+    for (const a of attrs) {
+      if (g.attributes[a]) continue;
+      const cnt = (g.attributes.position as THREE.BufferAttribute).count;
+      g.setAttribute(a, new THREE.BufferAttribute(new Float32Array(cnt * (a === 'uv' ? 2 : 3)), a === 'uv' ? 2 : 3));
+    }
+  });
+  if (geos.some(g => !!g.index) && geos.some(g => !g.index)) {
+    for (let i = 0; i < geos.length; i++) {
+      if (geos[i].index) geos[i] = geos[i].toNonIndexed();
+    }
+  }
+  const merged = geos.length === 1 ? geos[0] : mergeGeometries(geos, false);
+  if (!merged) return null;
+  merged.computeBoundingBox();
+  const minY = merged.boundingBox ? merged.boundingBox.min.y : 0;
+  merged.translate(0, -minY, 0);
+  merged.computeBoundingSphere();
+  return { geo: merged, map, h: e.height };
 }
 
 /** Клон модели, приведённый к высоте targetHeight, низ на y=0. */

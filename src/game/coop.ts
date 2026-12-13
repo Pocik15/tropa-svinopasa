@@ -1,7 +1,7 @@
 import * as THREE from 'three';
-import { G, scene, camera, player, refs, addFloat } from './state';
-import { lam, makeNPC, skyDome } from '../world/factories';
-import { spawnModel, makeAnimated, type AnimHandle } from '../world/models';
+import { G, scene, camera, player, refs, addFloat, relock } from './state';
+import { lam, makeNPC, skyDome, setHandsUp, attachWeapon, type HeldWeapon } from '../world/factories';
+import { spawnModel, makeAnimated, getMergedGeometry, type AnimHandle } from '../world/models';
 import { keys } from './movement';
 import { resetAmbient, addFogCloud } from '../world/ambient';
 import { sfx } from '../core/audio';
@@ -56,8 +56,14 @@ interface Pig {
   id: number; g: THREE.Group; x: number; z: number; yaw: number;
   hp: number; safe: boolean; dead: boolean; wt: number; wx: number; wz: number;
 }
-interface LootPoint { id: number; g: THREE.Group; x: number; z: number; looted: boolean; }
-interface Shop { id: number; x: number; z: number; kind: 'shop' | 'gas'; robbed: boolean; }
+// лут как в Rust: ящик с предметами, состав детерминирован seed'ом мира
+type LootItem = 'scrap' | 'cloth' | 'medkit' | 'food' | 'ammo' | 'money';
+interface ItemStack { item: LootItem; n: number; }
+interface LootPoint { id: number; g: THREE.Group; x: number; z: number; looted: boolean; contents: ItemStack[]; }
+interface Shop {
+  id: number; x: number; z: number; kind: 'shop' | 'gas'; robbed: boolean;
+  cashier: THREE.Group; rx: number; rz: number; // касса: позиция для interactions
+}
 interface House { id: number; g: THREE.Group; x: number; z: number; renovated: boolean; }
 interface Base { id: number; x: number; z: number; charges: number; light: THREE.PointLight; }
 
@@ -79,6 +85,12 @@ let hp = 100;
 let has: Record<WType, boolean> = { fist: true, knuckle: false, rebar: false, brick: false, revolver: false };
 let curW: WType = 'fist';
 let attackCd = 0;
+// личные ресурсы (как в Rust): металл, ткань, аптечки
+let inv = { scrap: 0, cloth: 0, medkit: 1 };
+const ITEM_NAME: Record<LootItem, string> = {
+  scrap: 'металл', cloth: 'ткань', medkit: 'аптечка', food: 'еда', ammo: 'патроны', money: 'деньги'
+};
+let openLoot: LootPoint | null = null;
 
 let enemies: Enemy[] = [];
 let pigs: Pig[] = [];
@@ -91,6 +103,17 @@ let nextEid = 1;
 let bricks: { m: THREE.Mesh; vx: number; vy: number; vz: number; from: 'me' | 'them'; t: number }[] = [];
 let foodT = 0;
 let hurtFlashT = 0;
+let stepT = 0;
+
+// ------------------------------------------------------------
+// Отладка коопа: ?autotest в URL — все сетевые события в debug.log
+// ------------------------------------------------------------
+const ATLOG = typeof location !== 'undefined' && new URLSearchParams(location.search).has('autotest');
+function atlog(m: string): void {
+  if (!ATLOG) return;
+  console.log('AT ' + m);
+  (window as unknown as { tropaLog?: (s: string) => void }).tropaLog?.('AT ' + m);
+}
 
 // ------------------------------------------------------------
 // Вспомогалки
@@ -185,33 +208,78 @@ function makeBush(rnd: () => number, x: number, z: number): THREE.Group {
   return g;
 }
 
-function makeShopMesh(kind: 'shop' | 'gas', x: number, z: number, sign: number): THREE.Group {
+// ------------------------------------------------------------
+// Заходимые магазины и заправки: стены с дверным проёмом,
+// внутри — пол, прилавок, касса и кассир. Двери — со стороны дороги.
+// ------------------------------------------------------------
+function makeShopMesh(kind: 'shop' | 'gas', x: number, z: number, sign: number):
+  { g: THREE.Group; cashier: THREE.Group; rx: number; rz: number } {
   const g = new THREE.Group();
+  const doorSide = x < 0 ? 1 : -1; // 1 — дверь на восточной стене (здание левее дороги)
+  const cashier = makeNPC({ jacket: 0x2e5a8a, pants: 0x22262e, hat: 'cap' });
+  let rx = x, rz = z;
+
   if (kind === 'shop') {
-    const body = new THREE.Mesh(new THREE.BoxGeometry(9, 4.6, 6), lam({ color: 0xb8a888 }));
-    body.position.y = 2.3; body.castShadow = true;
-    const roof = new THREE.Mesh(new THREE.BoxGeometry(9.6, 0.4, 6.6), lam({ color: 0x5a3a20 }));
-    roof.position.y = 4.8;
-    const board = new THREE.Mesh(new THREE.BoxGeometry(7, 1.1, 0.2), lam({ color: sign }));
-    board.position.set(0, 4, 3.1);
-    g.add(body, roof, board);
-    addO(x - 4.6, x + 4.6, z - 3.1, z + 3.1);
+    const W = 9, D = 6, H = 4.2, T = 0.4, DW = 1.8; // DW — ширина проёма
+    const wallMat = lam({ color: 0xb8a888 });
+    const seg = (w: number, d: number, px: number, pz: number): void => {
+      const m = new THREE.Mesh(new THREE.BoxGeometry(w, H, d), wallMat);
+      m.position.set(px, H / 2, pz);
+      m.castShadow = true; m.receiveShadow = true;
+      g.add(m);
+      addO(x + px - w / 2, x + px + w / 2, z + pz - d / 2, z + pz + d / 2);
+    };
+    // пол
+    const floor = new THREE.Mesh(new THREE.PlaneGeometry(W - 0.4, D - 0.4), lam({ color: 0x6a5a44 }));
+    floor.rotation.x = -Math.PI / 2; floor.position.y = 0.02; floor.receiveShadow = true;
+    g.add(floor);
+    // задняя (от дороги) и поперечные стены
+    seg(T, D, -doorSide * (W / 2 - T / 2), 0);
+    seg(W, T, 0, -D / 2 + T / 2);
+    seg(W, T, 0, D / 2 - T / 2);
+    // стена со стороны дороги с проёмом (проём — без коллизии)
+    const sideW = (D - DW) / 2;
+    seg(T, sideW, doorSide * (W / 2 - T / 2), -(DW / 2 + sideW / 2));
+    seg(T, sideW, doorSide * (W / 2 - T / 2), DW / 2 + sideW / 2);
+    const lintel = new THREE.Mesh(new THREE.BoxGeometry(T, H - 2.2, DW), wallMat);
+    lintel.position.set(doorSide * (W / 2 - T / 2), 2.2 + (H - 2.2) / 2, 0);
+    g.add(lintel);
+    // крыша и вывеска над дверью
+    const roof = new THREE.Mesh(new THREE.BoxGeometry(W + 0.6, 0.4, D + 0.6), lam({ color: 0x5a3a20 }));
+    roof.position.y = H + 0.2; roof.castShadow = true;
+    const board = new THREE.Mesh(new THREE.BoxGeometry(0.2, 1.1, 7), lam({ color: sign }));
+    board.position.set(doorSide * (W / 2 + 0.12), 3.5, 0);
+    g.add(roof, board);
+    // прилавок у задней стены + касса на нём
+    const cX = -doorSide * (W / 2 - 1.0);
+    const counter = new THREE.Mesh(new THREE.BoxGeometry(1, 0.95, 3.6), lam({ color: 0x5a4028 }));
+    counter.position.set(cX, 0.48, 0); counter.castShadow = true;
+    const reg = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.35, 0.6), lam({ color: 0x2a2a2e }));
+    reg.position.set(cX, 1.13, -0.9);
+    const btn = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.07, 0.3), lam({ color: 0x8a8a92 }));
+    btn.position.set(cX, 1.34, -0.9);
+    g.add(counter, reg, btn);
+    addO(x + cX - 0.5, x + cX + 0.5, z - 1.8, z + 1.8);
+    rx = x + cX; rz = z - 0.9;
+    // кассир за прилавком, лицом к двери
+    cashier.position.set(-doorSide * (W / 2 - 0.5), 0, -0.9);
+    cashier.rotation.y = -doorSide * Math.PI / 2;
+    g.add(cashier);
+    // тёплый свет внутри — крыша отбрасывает тень
+    const lamp = new THREE.PointLight(0xffe0b0, 5, 13, 1.6);
+    lamp.position.set(0, 3.4, 0);
+    g.add(lamp);
   } else {
-    // заправка: навес на столбах + киоск
+    // заправка: навес на столбах + заходимый киоск с кассой
     const canopy = new THREE.Mesh(new THREE.BoxGeometry(12, 0.5, 8), lam({ color: 0xc23b2e }));
-    canopy.position.y = 4.4;
+    canopy.position.y = 4.4; canopy.castShadow = true;
     g.add(canopy);
     for (const px of [-5, 5]) for (const pz of [-3, 3]) {
       const p = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.18, 4.4, 6), lam({ color: 0x8a8a92 }));
       p.position.set(px, 2.2, pz);
       g.add(p);
+      addO(x + px - 0.3, x + px + 0.3, z + pz - 0.3, z + pz + 0.3);
     }
-    const kiosk = new THREE.Mesh(new THREE.BoxGeometry(5, 3, 4), lam({ color: 0xd8d0c0 }));
-    kiosk.position.set(0, 1.5, 5.5); kiosk.castShadow = true;
-    const board = new THREE.Mesh(new THREE.BoxGeometry(4.4, 1, 0.2), lam({ color: 0xc23b2e }));
-    board.position.set(0, 3.4, 7.5);
-    g.add(kiosk, board);
-    addO(x - 2.6, x + 2.6, z + 3.4, z + 7.6);
     // колонки
     for (const px of [-2.4, 2.4]) {
       const pump = new THREE.Mesh(new THREE.BoxGeometry(0.7, 1.4, 0.5), lam({ color: 0xc23b2e }));
@@ -219,32 +287,161 @@ function makeShopMesh(kind: 'shop' | 'gas', x: number, z: number, sign: number):
       g.add(pump);
       addO(x + px - 0.5, x + px + 0.5, z - 0.5, z + 0.5);
     }
+    // киоск 5×4, дверь со стороны дороги
+    const KW = 5, KD = 4, KH = 3, kz = 5.5, T = 0.3, DW = 1.6;
+    const wallMat = lam({ color: 0xd8d0c0 });
+    const seg = (w: number, d: number, px: number, pz: number): void => {
+      const m = new THREE.Mesh(new THREE.BoxGeometry(w, KH, d), wallMat);
+      m.position.set(px, KH / 2, pz);
+      m.castShadow = true; m.receiveShadow = true;
+      g.add(m);
+      addO(x + px - w / 2, x + px + w / 2, z + kz + pz - d / 2, z + kz + pz + d / 2);
+    };
+    const floor = new THREE.Mesh(new THREE.PlaneGeometry(KW - 0.3, KD - 0.3), lam({ color: 0x6a5a44 }));
+    floor.rotation.x = -Math.PI / 2; floor.position.set(0, 0.02, kz); floor.receiveShadow = true;
+    g.add(floor);
+    seg(KW, T, 0, -KD / 2 + T / 2);
+    seg(T, KD, -doorSide * (KW / 2 - T / 2), 0);
+    const sideW = (KD - DW) / 2;
+    seg(T, sideW, doorSide * (KW / 2 - T / 2), -(DW / 2 + sideW / 2));
+    seg(T, sideW, doorSide * (KW / 2 - T / 2), DW / 2 + sideW / 2);
+    const lintel = new THREE.Mesh(new THREE.BoxGeometry(T, KH - 2.1, DW), wallMat);
+    lintel.position.set(doorSide * (KW / 2 - T / 2), 2.1 + (KH - 2.1) / 2, 0);
+    // крыша киоска и вывеска
+    const kroof = new THREE.Mesh(new THREE.BoxGeometry(KW + 0.4, 0.3, KD + 0.4), lam({ color: 0x8a2a20 }));
+    kroof.position.set(0, KH + 0.15, kz);
+    const board = new THREE.Mesh(new THREE.BoxGeometry(0.2, 1, 4.4), lam({ color: 0xc23b2e }));
+    board.position.set(doorSide * (KW / 2 + 0.12), 3.4, kz);
+    g.add(lintel, kroof, board);
+    // прилавок + касса + кассир
+    const cX = -doorSide * (KW / 2 - 0.7);
+    const counter = new THREE.Mesh(new THREE.BoxGeometry(0.9, 0.95, 2.6), lam({ color: 0x5a4028 }));
+    counter.position.set(cX, 0.48, kz); counter.castShadow = true;
+    const reg = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.35, 0.6), lam({ color: 0x2a2a2e }));
+    reg.position.set(cX, 1.13, kz - 0.7);
+    const btn = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.07, 0.3), lam({ color: 0x8a8a92 }));
+    btn.position.set(cX, 1.34, kz - 0.7);
+    g.add(counter, reg, btn);
+    addO(x + cX - 0.45, x + cX + 0.45, z + kz - 1.3, z + kz + 1.3);
+    rx = x + cX; rz = z + kz - 0.7;
+    cashier.position.set(-doorSide * (KW / 2 - 0.35), 0, kz - 0.7);
+    cashier.rotation.y = -doorSide * Math.PI / 2;
+    g.add(cashier);
+    const lamp = new THREE.PointLight(0xffe0b0, 4, 10, 1.6);
+    lamp.position.set(0, 2.6, kz);
+    g.add(lamp);
   }
+  g.position.set(x, 0, z);
+  return { g, cashier, rx, rz };
+}
+
+// Заходимый дом: дверной проём со стороны дороги, внутри — мебель
+function makeHouse(x: number, z: number, renovated: boolean): THREE.Group {
+  const g = new THREE.Group();
+  const doorSide = x < 0 ? 1 : -1;
+  const wallC = renovated ? 0xd8c8a0 : 0x7a6a58;
+  const roofC = renovated ? 0x8a4a2a : 0x4a4038;
+  const W = 7, D = 5.4, H = 3.2, T = 0.35, DW = 1.6;
+  const wallMat = lam({ color: wallC });
+  const seg = (w: number, d: number, px: number, pz: number): void => {
+    const m = new THREE.Mesh(new THREE.BoxGeometry(w, H, d), wallMat);
+    m.position.set(px, H / 2, pz);
+    m.castShadow = true; m.receiveShadow = true;
+    g.add(m);
+    addO(x + px - w / 2, x + px + w / 2, z + pz - d / 2, z + pz + d / 2);
+  };
+  const floor = new THREE.Mesh(new THREE.PlaneGeometry(W - 0.4, D - 0.4), lam({ color: 0x6a5a44 }));
+  floor.rotation.x = -Math.PI / 2; floor.position.y = 0.02; floor.receiveShadow = true;
+  g.add(floor);
+  seg(T, D, -doorSide * (W / 2 - T / 2), 0);
+  seg(W, T, 0, -D / 2 + T / 2);
+  seg(W, T, 0, D / 2 - T / 2);
+  const sideW = (D - DW) / 2;
+  seg(T, sideW, doorSide * (W / 2 - T / 2), -(DW / 2 + sideW / 2));
+  seg(T, sideW, doorSide * (W / 2 - T / 2), DW / 2 + sideW / 2);
+  const lintel = new THREE.Mesh(new THREE.BoxGeometry(T, H - 2.1, DW), wallMat);
+  lintel.position.set(doorSide * (W / 2 - T / 2), 2.1 + (H - 2.1) / 2, 0);
+  g.add(lintel);
+  // двускатная крыша (визуал)
+  const roof = new THREE.Mesh(new THREE.ConeGeometry(4.8, 1.8, 4), lam({ color: roofC }));
+  roof.position.y = H + 0.9; roof.rotation.y = Math.PI / 4;
+  const door = new THREE.Mesh(new THREE.BoxGeometry(0.08, 1.9, 0.9), lam({ color: renovated ? 0x6a3a1a : 0x2a221a }));
+  door.position.set(doorSide * (W / 2 + 0.04), 0.95, DW / 2 + 0.55);
+  door.rotation.y = Math.PI / 2; // открытая настежь
+  g.add(roof, door);
+  // окна на фасаде
+  for (const wz of [-1.6]) {
+    const win = new THREE.Mesh(new THREE.BoxGeometry(0.1, 1, 1),
+      lam({ color: renovated ? 0xffe9a8 : 0x14100c, emissive: renovated ? 0x665522 : 0x000000 }));
+    win.position.set(doorSide * (W / 2 + 0.02), 1.9, wz);
+    g.add(win);
+  }
+  // мебель: стол, печь, кровать
+  const table = new THREE.Mesh(new THREE.BoxGeometry(1.3, 0.8, 0.9), lam({ color: 0x5a4028 }));
+  table.position.set(-doorSide * (W / 2 - 1.1), 0.4, -D / 2 + 1.0); table.castShadow = true;
+  const stove = new THREE.Mesh(new THREE.BoxGeometry(0.9, 1.1, 0.9), lam({ color: 0x6a6a6a }));
+  stove.position.set(-doorSide * (W / 2 - 0.8), 0.55, D / 2 - 0.8); stove.castShadow = true;
+  const bed = new THREE.Mesh(new THREE.BoxGeometry(1.9, 0.45, 0.95), lam({ color: 0x8a3a3a }));
+  bed.position.set(doorSide * (W / 2 - 1.2), 0.23, -D / 2 + 0.85); bed.castShadow = true;
+  g.add(table, stove, bed);
+  addO(x - doorSide * (W / 2 - 1.1) - 0.65, x - doorSide * (W / 2 - 1.1) + 0.65, z - D / 2 + 0.55, z - D / 2 + 1.45);
+  addO(x - doorSide * (W / 2 - 0.8) - 0.45, x - doorSide * (W / 2 - 0.8) + 0.45, z + D / 2 - 1.25, z + D / 2 - 0.35);
+  g.userData.bodyMat = wallMat;
+  g.userData.roofMat = roof.material as THREE.Material;
+  // свет внутри
+  const lamp = new THREE.PointLight(0xffd9a0, renovated ? 4 : 2, 9, 1.8);
+  lamp.position.set(0, 2.6, 0);
+  g.add(lamp);
   g.position.set(x, 0, z);
   return g;
 }
 
-function makeHouse(x: number, z: number, renovated: boolean): THREE.Group {
+// Ящик с лутом в духе Rust: деревянный, с металлическими полосами
+function makeLootCrate(color: number, band: number): { g: THREE.Group; lid: THREE.Mesh } {
   const g = new THREE.Group();
-  const wall = renovated ? 0xd8c8a0 : 0x7a6a58;
-  const roofC = renovated ? 0x8a4a2a : 0x4a4038;
-  const body = new THREE.Mesh(new THREE.BoxGeometry(7, 3.4, 5.4), lam({ color: wall }));
-  body.position.y = 1.7; body.castShadow = true;
-  const roof = new THREE.Mesh(new THREE.ConeGeometry(4.8, 1.8, 4), lam({ color: roofC }));
-  roof.position.y = 4.3; roof.rotation.y = Math.PI / 4;
-  const door = new THREE.Mesh(new THREE.BoxGeometry(0.9, 1.9, 0.1), lam({ color: renovated ? 0x6a3a1a : 0x2a221a }));
-  door.position.set(0, 0.95, 2.75);
-  g.add(body, roof, door);
-  // окна: у обновлённого — тёплый свет
-  for (const wx of [-2.2, 2.2]) {
-    const win = new THREE.Mesh(new THREE.BoxGeometry(1, 1, 0.1),
-      lam({ color: renovated ? 0xffe9a8 : 0x14100c, emissive: renovated ? 0x665522 : 0x000000 }));
-    win.position.set(wx, 1.9, 2.76);
-    g.add(win);
+  const base = new THREE.Mesh(new THREE.BoxGeometry(1.05, 0.6, 0.75), lam({ color }));
+  base.position.y = 0.3; base.castShadow = true;
+  g.add(base);
+  for (const by of [0.12, 0.48]) {
+    const b = new THREE.Mesh(new THREE.BoxGeometry(1.09, 0.09, 0.79), lam({ color: band }));
+    b.position.y = by;
+    g.add(b);
   }
-  g.position.set(x, 0, z);
-  addO(x - 3.6, x + 3.6, z - 2.8, z + 2.8);
-  return g;
+  const vb = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.62, 0.79), lam({ color: band }));
+  vb.position.set(0, 0.3, 0);
+  g.add(vb);
+  const lid = new THREE.Mesh(new THREE.BoxGeometry(1.12, 0.1, 0.82), lam({ color }));
+  lid.position.set(0, 0.65, 0);
+  lid.castShadow = true;
+  g.add(lid);
+  return { g, lid };
+}
+
+// Состав ящика детерминирован seed'ом мира — одинаков у всех игроков
+function genLoot(seed: number, id: number): ItemStack[] {
+  const r = mulberry32((seed ^ Math.imul(id + 1, 2654435761)) >>> 0);
+  const stacks: ItemStack[] = [];
+  const n = 2 + ((r() * 3) | 0); // 2-4 предмета
+  const table: { item: LootItem; w: number; min: number; max: number }[] = [
+    { item: 'scrap', w: 24, min: 4, max: 14 },
+    { item: 'cloth', w: 20, min: 2, max: 8 },
+    { item: 'food', w: 16, min: 1, max: 2 },
+    { item: 'ammo', w: 18, min: 3, max: 9 },
+    { item: 'money', w: 14, min: 10, max: 45 },
+    { item: 'medkit', w: 8, min: 1, max: 1 }
+  ];
+  const total = table.reduce((s, t) => s + t.w, 0);
+  for (let i = 0; i < n; i++) {
+    let roll = r() * total;
+    for (const t of table) {
+      roll -= t.w;
+      if (roll <= 0) {
+        stacks.push({ item: t.item, n: t.min + ((r() * (t.max - t.min + 1)) | 0) });
+        break;
+      }
+    }
+  }
+  return stacks;
 }
 
 function buildCoopWorld(seed: number): void {
@@ -326,9 +523,9 @@ function buildCoopWorld(seed: number): void {
     { x: -12, z: -430, kind: 'gas' }, { x: 11, z: -540, kind: 'shop' }
   ];
   shopDefs.forEach((d, i) => {
-    const g = makeShopMesh(d.kind, d.x, d.z, [0x2e6a3a, 0xc23b2e, 0xc23b2e, 0x2e5a8a][i]);
-    world.add(g);
-    shops.push({ id: i, x: d.x, z: d.z, kind: d.kind, robbed: false });
+    const parts = makeShopMesh(d.kind, d.x, d.z, [0x2e6a3a, 0xc23b2e, 0xc23b2e, 0x2e5a8a][i]);
+    world.add(parts.g);
+    shops.push({ id: i, x: d.x, z: d.z, kind: d.kind, robbed: false, cashier: parts.cashier, rx: parts.rx, rz: parts.rz });
   });
   const houseDefs: { x: number; z: number }[] = [
     { x: 12, z: -70 }, { x: -13, z: -170 }, { x: 13, z: -330 },
@@ -338,14 +535,6 @@ function buildCoopWorld(seed: number): void {
     const g = makeHouse(d.x, d.z, false);
     world.add(g);
     houses.push({ id: i, g, x: d.x, z: d.z, renovated: false });
-    // заходимые дома: проём в коллизии + внутренность
-    const floor = new THREE.Mesh(new THREE.PlaneGeometry(6.4, 4.8), lam({ color: 0x6a5a44 }));
-    floor.rotation.x = -Math.PI / 2;
-    floor.position.set(d.x, 0.02, d.z);
-    const table = new THREE.Mesh(new THREE.BoxGeometry(1.4, 0.8, 0.9), lam({ color: 0x5a4028 }));
-    table.position.set(d.x - 1.8, 0.4, d.z - 1.2);
-    table.castShadow = true;
-    world.add(floor, table);
   });
 
   // ---- БОЛЬШОЙ ЗАВОД у железной дороги: лут, трупы, враги ----
@@ -433,27 +622,38 @@ function buildCoopWorld(seed: number): void {
     bases.push({ id: i, x: bx, z: bz, charges: 5, light });
   });
 
-  // декор: деревья, кусты, столбы, билборды, брошенные машины
+  // декор: деревья (со стволами-коллизиями), кусты, столбы, билборды, машины.
+  // У железной дороги (рельсы x ±1.9, шпалы до x ±2.3) и на дороге (|x|<4.5)
+  // растительности нет — рельсы должны быть чистыми.
   for (let i = 0; i < 160; i++) {
     const side = rnd() < 0.5 ? -1 : 1;
     const x = side * (9 + rnd() * 44);
     const z = 5 - rnd() * (WORLD_LEN - 30);
     world.add(makeTree(rnd, x, z));
+    addO(x - 0.4, x + 0.4, z - 0.4, z + 0.4);
   }
   for (let i = 0; i < 120; i++) {
     const x = (rnd() - 0.5) * (HALF_X * 2 - 8);
     const z = 5 - rnd() * (WORLD_LEN - 30);
+    if (Math.abs(x) < 6) continue; // не на рельсах и не на дороге
     world.add(makeBush(rnd, x, z));
   }
-  // валуны и грибы у дороги
+  // валуны и грибы у дороги; камни — с коллизией, сквозь них не пройти
   for (let i = 0; i < 26; i++) {
     const isRock = rnd() < 0.6;
-    const m = spawnModel(isRock ? 'rock' : 'mushroom', isRock ? 0.5 + rnd() * 0.8 : 0.22 + rnd() * 0.16);
+    const s = isRock ? 0.5 + rnd() * 0.8 : 0.22 + rnd() * 0.16;
+    const m = spawnModel(isRock ? 'rock' : 'mushroom', s);
     if (!m) break;
     const side = rnd() < 0.5 ? -1 : 1;
-    m.position.set(side * (6 + rnd() * 34), 0, 5 - rnd() * (WORLD_LEN - 30));
+    const x = side * (7 + rnd() * 33);
+    const z = 5 - rnd() * (WORLD_LEN - 30);
+    m.position.set(x, 0, z);
     m.rotation.y = rnd() * Math.PI * 2;
     world.add(m);
+    if (isRock) {
+      const r = 0.55 * s + 0.15;
+      addO(x - r, x + r, z - r, z + r);
+    }
   }
   // живность: коровы, олени, лисы (модели Quaternius, idle-анимации)
   wildAnims = [];
@@ -474,10 +674,15 @@ function buildCoopWorld(seed: number): void {
     world.add(a.group);
     wildAnims.push(a);
   }
-  // живая трава одним InstancedMesh
-  const grassCount = 4200;
-  const grassGeo = new THREE.PlaneGeometry(0.55, 0.4);
-  const grassMat = new THREE.MeshLambertMaterial({ color: 0xffffff, side: THREE.DoubleSide, transparent: true, opacity: 0.95 });
+  // живая трава: инстансы CC0-модели Grass_Common_Tall (пак Quaternius).
+  // На рельсах (|x|<2.5), шпалах и дороге (|x|<4.5) травы нет — чисто |x|<5.5
+  const grassCount = 3600;
+  const tuft = getMergedGeometry('grassTuft');
+  const grassGeo = tuft ? tuft.geo : new THREE.PlaneGeometry(0.55, 0.4);
+  const grassMat = new THREE.MeshLambertMaterial({
+    map: tuft ? tuft.map : null, color: 0xffffff,
+    side: THREE.DoubleSide, alphaTest: tuft ? 0.45 : 0
+  });
   const grass = new THREE.InstancedMesh(grassGeo, grassMat, grassCount);
   const gColor = new THREE.Color();
   const gM4 = new THREE.Matrix4();
@@ -485,19 +690,26 @@ function buildCoopWorld(seed: number): void {
   const gQuat = new THREE.Quaternion();
   const gPos = new THREE.Vector3();
   const gScale = new THREE.Vector3();
+  const baseH = tuft ? tuft.h : 0.4;
   for (let i = 0; i < grassCount; i++) {
-    const gx = (rnd() - 0.5) * (HALF_X * 2 - 4);
-    const gz = 8 - rnd() * (WORLD_LEN - 20);
-    gPos.set(gx, 0.16, gz);
-    gEuler.set(0, rnd() * Math.PI, (rnd() - 0.5) * 0.3);
+    let gx = 0, gz = 0;
+    do {
+      gx = (rnd() - 0.5) * (HALF_X * 2 - 4);
+      gz = 8 - rnd() * (WORLD_LEN - 20);
+    } while (Math.abs(gx) < 5.5);
+    const target = tuft ? (0.25 + rnd() * 0.35) : (0.28 + rnd() * 0.32); // итоговая высота, м
+    const s = target / baseH;
+    const sy = s * (0.8 + rnd() * 0.6);
+    gPos.set(gx, 0, gz);
+    gEuler.set(0, rnd() * Math.PI * 2, (rnd() - 0.5) * 0.25);
     gQuat.setFromEuler(gEuler);
-    const s = 0.7 + rnd() * 0.9;
-    gScale.set(s, s * (0.8 + rnd() * 0.6), s);
+    gScale.set(s, sy, s);
     gM4.compose(gPos, gQuat, gScale);
     grass.setMatrixAt(i, gM4);
-    gColor.setHSL(0.24 + rnd() * 0.06, 0.45 + rnd() * 0.2, 0.3 + rnd() * 0.12);
+    gColor.setHSL(0.22 + rnd() * 0.06, 0.35 + rnd() * 0.2, 0.62 + rnd() * 0.25);
     grass.setColorAt(i, gColor);
   }
+  grass.frustumCulled = false; // инстансы на 700 м — не даём целиком выпасть из кадра
   world.add(grass);
   for (let z = -20; z > -WORLD_LEN; z -= 26) {
     for (const px of [-7.5, 7.5]) {
@@ -582,35 +794,29 @@ function buildCoopWorld(seed: number): void {
     addFogCloud(sx, FARM_Z - 25, 60, 12, 0xcfc8bc, 0.55, 70, 8, 5);
   }
 
-  // точки лута: ящики и бочки вдоль дороги
+  // точки лута: ящики в стиле Rust вдоль дороги
   loots = [];
   for (let i = 0; i < 16; i++) {
     const side = rnd() < 0.5 ? -1 : 1;
     const x = side * (5 + rnd() * 12);
     const z = -30 - rnd() * (WORLD_LEN - 80);
-    const g = new THREE.Group();
-    const crate = new THREE.Mesh(new THREE.BoxGeometry(0.9, 0.7, 0.9), lam({ color: 0x9a7a4a }));
-    crate.position.y = 0.35; crate.castShadow = true;
-    const lid = new THREE.Mesh(new THREE.BoxGeometry(1, 0.1, 1), lam({ color: 0x7a5a34 }));
-    lid.position.y = 0.75;
-    g.add(crate, lid);
-    g.position.set(x, 0, z);
-    world.add(g);
-    loots.push({ id: i, g, x, z, looted: false });
+    const c = makeLootCrate(0x8a6a42, 0x3a3a3e);
+    c.g.position.set(x, 0, z);
+    c.g.rotation.y = rnd() * Math.PI * 2;
+    c.g.userData.lid = c.lid;
+    world.add(c.g);
+    loots.push({ id: i, g: c.g, x, z, looted: false, contents: genLoot(seed, i) });
   }
-  // жирный лут внутри завода
+  // жирный лут внутри завода: военные ящики
   for (let i = 0; i < 6; i++) {
     const x = fx + (rnd() - 0.5) * (fw - 10);
     const z = fz + (rnd() - 0.5) * (fd - 8);
-    const g = new THREE.Group();
-    const crate = new THREE.Mesh(new THREE.BoxGeometry(0.9, 0.7, 0.9), lam({ color: 0x6a8a5a }));
-    crate.position.y = 0.35; crate.castShadow = true;
-    const lid = new THREE.Mesh(new THREE.BoxGeometry(1, 0.1, 1), lam({ color: 0x4a6a3a }));
-    lid.position.y = 0.75;
-    g.add(crate, lid);
-    g.position.set(x, 0, z);
-    world.add(g);
-    loots.push({ id: 16 + i, g, x, z, looted: false });
+    const c = makeLootCrate(0x5a6a4a, 0x2a2e2a);
+    c.g.position.set(x, 0, z);
+    c.g.rotation.y = rnd() * Math.PI * 2;
+    c.g.userData.lid = c.lid;
+    world.add(c.g);
+    loots.push({ id: 16 + i, g: c.g, x, z, looted: false, contents: genLoot(seed, 16 + i) });
   }
 
   // свиньи
@@ -667,21 +873,13 @@ function spawnEnemy(type: Enemy['type'], x: number, z: number, rnd: () => number
   });
   g.position.set(x, 0, z);
   refs.world!.add(g);
-  // оружие в руке — примитив
-  const colors: Record<Enemy['type'], number> = {
-    brawler: 0xb8b8c0, heavy: 0x8a6a5a, thrower: 0xb05038, gunner: 0x2a2a2e,
-    civ_f: 0x000000, civ_h: 0x8a6a5a
+  // оружие в правой кисти (модель с руками и кистями)
+  const held: Record<Enemy['type'], HeldWeapon | null> = {
+    brawler: 'knuckle', heavy: 'rebar', thrower: 'brick', gunner: 'revolver',
+    civ_f: null, civ_h: 'rebar'
   };
-  if (type !== 'civ_f') {
-    const sizes: Record<Enemy['type'], [number, number, number]> = {
-      brawler: [0.12, 0.06, 0.14], heavy: [0.05, 0.05, 1.1], thrower: [0.16, 0.1, 0.24], gunner: [0.06, 0.08, 0.3],
-      civ_f: [0, 0, 0], civ_h: [0.05, 0.05, 0.9]
-    };
-    const s = sizes[type];
-    const w = new THREE.Mesh(new THREE.BoxGeometry(...s), lam({ color: colors[type] }));
-    w.position.set(0.3, 0.9, 0.15);
-    g.add(w);
-  }
+  const w = held[type];
+  if (w) attachWeapon(g, w);
   const hp = { brawler: 30, heavy: 55, thrower: 30, gunner: 40, civ_f: 20, civ_h: 25 }[type];
   enemies.push({ id: nextEid++, type, g, x, z, yaw: 0, hp, maxHp: hp, homeX: x, homeZ: z, aggro: false, cd: 0, dead: false });
 }
@@ -752,9 +950,11 @@ export function startCoopHost(): void {
 }
 
 function checkAllReady(): void {
+  if (built) return; // кооп уже идёт — повторные «готовы» игнорируем
   const ids = getRemoteIds();
   const all = selfReady && ids.every(id => readySet.has(id));
   const st = 'Готовы: ' + (readySet.size + (selfReady ? 1 : 0)) + ' из ' + (ids.length + 1);
+  atlog('checkAllReady: self=' + selfReady + ' readySet=[' + [...readySet] + '] ids=[' + ids + '] -> ' + st);
   document.getElementById('mpStatus')!.textContent = st;
   const status = document.getElementById('coopReadyStatus');
   if (status) status.textContent = st;
@@ -769,6 +969,7 @@ function checkAllReady(): void {
 
 function beginCoop(host: boolean, seed: number): void {
   if (built) return;
+  atlog('beginCoop host=' + host + ' seed=' + seed);
   stopCpoll();
   isCoopHost = host;
   hostId = 0;
@@ -785,8 +986,12 @@ function beginCoop(host: boolean, seed: number): void {
   G.overlay = null;
   G.state = 'coop';
   money = 60; foodStock = 2; ammoStock = 6; hunger = 100; hp = 100;
+  inv = { scrap: 0, cloth: 0, medkit: 1 };
+  openLoot = null;
   has = { fist: true, knuckle: false, rebar: false, brick: false, revolver: false };
   curW = 'fist';
+  byIdEl('invPanel').classList.add('hidden');
+  byIdEl('lootPanel').classList.add('hidden');
   // убираем мир сюжетной деревни
   resetAmbient();
   if (refs.world) scene.remove(refs.world);
@@ -865,7 +1070,14 @@ export function coopCutsceneActive(): boolean { return cutT > 0; }
 // ------------------------------------------------------------
 export function coopNetHook(m: Record<string, unknown>): void {
   const t = m.t as string;
-  if (t === 'ccoop') {
+  atlog('msg ' + t + ' from=' + m.from + (m.seed !== undefined ? ' seed=' + m.seed : ''));
+  if (t === 'join') {
+    // поздний вход: кооп уже идёт — сразу высылаем новому игроку seed мира
+    if (built && isCoopHost) {
+      atlog('late join: sending ccoop seed=' + worldSeed);
+      mpSendMsg({ t: 'ccoop', seed: worldSeed });
+    }
+  } else if (t === 'ccoop') {
     if (built) return;
     hostId = m.from as number;
     document.getElementById('coopReady')?.classList.add('hidden');
@@ -1064,7 +1276,7 @@ function enemyShoot(e: Enemy, target: { id: number; x: number; z: number }): voi
   const line = new THREE.Line(geo, new THREE.LineBasicMaterial({ color: 0xffd080, transparent: true, opacity: 0.9 }));
   refs.world!.add(line);
   setTimeout(() => { refs.world?.remove(line); }, 90);
-  sfx.thud();
+  sfx.shot();
   if (Math.random() < 0.65) hurtPlayerLocal(target.id, 9);
 }
 
@@ -1122,6 +1334,7 @@ function hostAction(m: Record<string, unknown>): void {
     const s = shops.find(s => s.id === m.sid);
     if (s && !s.robbed) {
       s.robbed = true;
+      setHandsUpFor(s);
       const take = 40 + (Math.random() * 40 | 0);
       money += take; foodStock += 2; ammoStock += 6;
       // ограбление злит окрестных мирных и зовёт охрану
@@ -1152,10 +1365,10 @@ function hostAction(m: Record<string, unknown>): void {
 }
 
 function renovateHouse(h: House): void {
-  const body = h.g.children[0] as THREE.Mesh;
-  (body.material as THREE.MeshLambertMaterial).color.setHex(0xd8c8a0);
-  const roof = h.g.children[1] as THREE.Mesh;
-  (roof.material as THREE.MeshLambertMaterial).color.setHex(0x8a4a2a);
+  const bm = h.g.userData.bodyMat as THREE.MeshLambertMaterial | undefined;
+  const rm = h.g.userData.roofMat as THREE.MeshLambertMaterial | undefined;
+  if (bm) bm.color.setHex(0xd8c8a0);
+  if (rm) rm.color.setHex(0x8a4a2a);
 }
 
 // ------------------------------------------------------------
@@ -1188,10 +1401,22 @@ function markLooted(id: number): void {
   const l = loots.find(x => x.id === id);
   if (l && !l.looted) {
     l.looted = true;
-    (l.g.children[0] as THREE.Mesh).position.y = 0.15;
-    (l.g.children[1] as THREE.Mesh).visible = false;
-    (l.g.children[0] as THREE.Mesh).scale.y = 0.4;
+    const lid = l.g.userData.lid as THREE.Mesh | undefined;
+    if (lid) { lid.rotation.x = -1.9; lid.position.set(0, 0.6, -0.45); }
   }
+}
+
+function setHandsUpFor(s: Shop): void {
+  if (s.cashier) setHandsUp(s.cashier, true);
+}
+
+function addItem(item: LootItem, n: number): void {
+  if (item === 'food') foodStock += n;
+  else if (item === 'ammo') ammoStock += n;
+  else if (item === 'money') money += n;
+  else if (item === 'scrap') inv.scrap += n;
+  else if (item === 'cloth') inv.cloth += n;
+  else if (item === 'medkit') inv.medkit += n;
 }
 
 function applyEvent(m: Record<string, unknown>): void {
@@ -1202,13 +1427,16 @@ function applyEvent(m: Record<string, unknown>): void {
     if (m.a !== undefined) ammoStock = m.a as number;
   } else if (k === 'eat') {
     hunger = Math.min(100, hunger + 45);
+    sfx.crunch();
   } else if (k === 'shot') {
     if (m.a !== undefined) ammoStock = m.a as number;
   } else if (k === 'rob') {
     const s = shops.find(x => x.id === m.sid);
-    if (s) s.robbed = true;
+    if (s) { s.robbed = true; setHandsUpFor(s); }
     money = m.m as number; foodStock = m.f as number; ammoStock = m.a as number;
     addFloat('Ограблено! +' + m.took + 'р', '#ff9a6a');
+    sfx.alarm();
+    sfx.coin();
   } else if (k === 'drink') {
     const b = bases.find(x => x.id === m.bid);
     if (b && b.charges > 0) {
@@ -1226,6 +1454,15 @@ function applyEvent(m: Record<string, unknown>): void {
       const w = m.w as WType;
       has[w] = true;
       addFloat('Найдено оружие: ' + W_NAME[w] + ' (клавиша ' + (['fist', 'knuckle', 'rebar', 'brick', 'revolver'].indexOf(w) + 1) + ')', '#ffd97a');
+      if (G.overlay === 'inv') renderInvPanel();
+    }
+  } else if (k === 'giveitem') {
+    if (m.who === mpMyId()) {
+      const item = m.item as LootItem;
+      addItem(item, m.n as number);
+      addFloat('+' + m.n + ' ' + ITEM_NAME[item], '#ffd97a');
+      sfx.select();
+      if (G.overlay === 'inv') renderInvPanel();
     }
   } else if (k === 'loot') {
     markLooted(m.lid as number);
@@ -1249,7 +1486,7 @@ function applyEvent(m: Record<string, unknown>): void {
     if (pid === mpMyId() || (isCoopHost && pid === 0)) {
       hp = Math.max(0, hp - (m.dmg as number));
       hurtFlashT = 0.4;
-      sfx.thud();
+      sfx.grunt();
     }
   } else if (k === 'win' || k === 'lose') {
     if (!ended) { ended = true; showCoopEnd(k === 'win'); }
@@ -1289,7 +1526,7 @@ export function coopAttack(): void {
       to.normalize();
       if (to.dot(dir) > 0.92) { bd = d; best = e; }
     }
-    sfx.thud();
+    sfx.shot();
     if (best) {
       const dmg = W_DMG.revolver;
       if (isCoopHost) applyHit(best.id, dmg, 0);
@@ -1323,57 +1560,58 @@ export function coopAttack(): void {
     if (isCoopHost) applyHit(e.id, W_DMG[w], 0);
     else mpSendMsg({ t: 'chit', eid: e.id, dmg: W_DMG[w] });
   }
-  sfx.thud();
-  if (hitAny) addFloat('Удар!', '#ffd97a');
-}
-
-function tryLoot(l: LootPoint): void {
-  if (l.looted) return;
-  markLooted(l.id);
-  if (isCoopHost) hostLoot(l.id, mpMyId());
-  else mpSendMsg({ t: 'caction', k: 'loot', lid: l.id });
+  if (hitAny) { sfx.punch(); addFloat('Удар!', '#ffd97a'); }
+  else sfx.whoosh();
 }
 
 function hostLoot(lid: number, from: number): void {
   const l = loots.find(x => x.id === lid);
   if (!l || l.looted) return;
   l.looted = true;
-  const roll = Math.random();
-  if (roll < 0.3) {
-    ammoStock += 4;
-    mpSendMsg({ t: 'cevent', k: 'loot', lid, msg: 'Лут: +4 патрона', a: ammoStock });
-    applyEvent({ k: 'loot', lid, msg: 'Лут: +4 патрона', a: ammoStock });
-  } else if (roll < 0.55) {
-    foodStock += 1;
-    mpSendMsg({ t: 'cevent', k: 'loot', lid, msg: 'Лут: +еда', f: foodStock });
-    applyEvent({ k: 'loot', lid, msg: 'Лут: +еда', f: foodStock });
-  } else if (roll < 0.8) {
-    const got = 10 + (Math.random() * 25 | 0);
-    money += got;
-    mpSendMsg({ t: 'cevent', k: 'loot', lid, msg: 'Лут: +' + got + 'р', m: money });
-    applyEvent({ k: 'loot', lid, msg: 'Лут: +' + got + 'р', m: money });
-  } else {
+  // содержимое детерминировано (genLoot при постройке) — применяем его
+  const personal: ItemStack[] = [];
+  let msg = 'Ящик: ';
+  const parts: string[] = [];
+  for (const s of l.contents) {
+    if (s.item === 'food' || s.item === 'ammo' || s.item === 'money') {
+      addItem(s.item, s.n);
+      parts.push('+' + s.n + ' ' + ITEM_NAME[s.item]);
+    } else {
+      personal.push(s);
+    }
+  }
+  for (const s of personal) {
+    mpSendMsg({ t: 'cevent', k: 'giveitem', who: from, item: s.item, n: s.n });
+    applyEvent({ k: 'giveitem', who: from, item: s.item, n: s.n });
+    parts.push('+' + s.n + ' ' + ITEM_NAME[s.item] + ' (тебе)');
+  }
+  // редкий бонус: в ящике попадается оружие
+  if (Math.random() < 0.25) {
     const w: WType = (['knuckle', 'rebar', 'brick', 'revolver'] as WType[])[(Math.random() * 4) | 0];
     mpSendMsg({ t: 'cevent', k: 'give', who: from, w });
     applyEvent({ k: 'give', who: from, w });
+    parts.push(W_NAME[w] + ' (тебе)');
   }
+  msg += parts.length ? parts.join(', ') : 'пусто';
+  mpSendMsg({ t: 'cevent', k: 'loot', lid, msg, m: money, f: foodStock, a: ammoStock });
+  applyEvent({ k: 'loot', lid, msg, m: money, f: foodStock, a: ammoStock });
 }
 
-// покупка/грабеж вызываются из main.ts по клавишам
+// покупка/грабеж вызываются из main.ts по клавишам — только у кассы, внутри
 export function coopBuyFood(): void {
-  const s = nearShop(); if (!s) return;
+  const s = nearRegister(); if (!s) return;
   if (isCoopHost) hostAction({ k: 'buyfood' });
   else mpSendMsg({ t: 'caction', k: 'buyfood' });
-  sfx.select();
+  sfx.coin();
 }
 export function coopBuyAmmo(): void {
-  const s = nearShop(); if (!s) return;
+  const s = nearRegister(); if (!s) return;
   if (isCoopHost) hostAction({ k: 'buyammo' });
   else mpSendMsg({ t: 'caction', k: 'buyammo' });
-  sfx.select();
+  sfx.coin();
 }
 export function coopRob(): void {
-  const s = nearShop(); if (!s || s.robbed) return;
+  const s = nearRegister(); if (!s || s.robbed) return;
   if (isCoopHost) hostAction({ k: 'rob', sid: s.id });
   else mpSendMsg({ t: 'caction', k: 'rob', sid: s.id });
 }
@@ -1393,10 +1631,11 @@ export function coopRenovate(): void {
   else mpSendMsg({ t: 'caction', k: 'house', hid: near.id });
 }
 
-function nearShop(): Shop | null {
-  let near: Shop | null = null; let nd = 7;
+// касса внутри магазина/киоска — покупки и ограбление только за прилавком
+function nearRegister(): Shop | null {
+  let near: Shop | null = null; let nd = 2.4;
   for (const s of shops) {
-    const d = Math.hypot(s.x - player.x, s.z - player.z);
+    const d = Math.hypot(s.rx - player.x, s.rz - player.z);
     if (d < nd) { nd = d; near = s; }
   }
   return near;
@@ -1449,6 +1688,14 @@ export function coopUpdate(dt: number): void {
   const tryMove = (nx: number, nz: number) => { if (walkable(nx, nz)) { player.x = nx; player.z = nz; } };
   if (mx) tryMove(player.x + mx, player.z);
   if (mz) tryMove(player.x, player.z + mz);
+
+  // шаги
+  if ((mx || mz) && grounded) {
+    stepT -= dt;
+    if (stepT <= 0) { sfx.step(); stepT = 0.42; }
+  } else if (stepT > 0.1) {
+    stepT = 0.12;
+  }
 
   // камера
   camera.position.set(player.x, player.y + Math.sin(G.t * 0.013) * 0.035, player.z);
@@ -1524,14 +1771,14 @@ function updateCoopHud(): void {
   byId('coopPigs').textContent = 'Свиньи: ' + safe + '/' + pigs.length + ' в загоне';
   // подсказка взаимодействия
   let hint = '';
-  const l = loots.find(l => !l.looted && Math.hypot(l.x - player.x, l.z - player.z) < 2.2);
+  const l = loots.find(l => !l.looted && Math.hypot(l.x - player.x, l.z - player.z) < 2.4);
   const b = bases.find(b => Math.hypot(b.x - player.x, b.z - player.z) < 3);
-  const s = shops.find(s => Math.hypot(s.x - player.x, s.z - player.z) < 7);
+  const reg = nearRegister();
   const h = houses.find(h => !h.renovated && Math.hypot(h.x - player.x, h.z - player.z) < 7);
-  if (l) hint = 'E — обыскать ящик';
+  if (l) hint = 'E — открыть ящик';
   else if (b) hint = 'E — алкашка, глотнуть (+35 сил). Осталось: ' + b.charges;
-  else if (s) hint = s.robbed ? 'Здесь уже обчистили' :
-    'E — купить еду (15р) · R — патроны (25р) · T — ГРАБИТЬ';
+  else if (reg) hint = reg.robbed ? 'Касса пуста — здесь уже обчистили' :
+    'E — купить еду (15р) · R — патроны (25р) · T — ГРАБИТЬ КАССУ';
   else if (h) hint = 'E — обновить дом (100р): лечение рядом';
   byId('coopHint').textContent = hint;
 }
@@ -1540,12 +1787,12 @@ function updateCoopHud(): void {
 // Ввод
 // ------------------------------------------------------------
 export function coopInteract(): void {
-  const l = loots.find(l => !l.looted && Math.hypot(l.x - player.x, l.z - player.z) < 2.2);
-  if (l) { tryLoot(l); return; }
+  const l = loots.find(l => !l.looted && Math.hypot(l.x - player.x, l.z - player.z) < 2.4);
+  if (l) { coopTryOpenLoot(); return; }
   const b = bases.find(b => Math.hypot(b.x - player.x, b.z - player.z) < 3);
   if (b) { coopDrink(); return; }
-  const s = shops.find(s => !s.robbed && Math.hypot(s.x - player.x, s.z - player.z) < 7);
-  if (s) { coopBuyFood(); return; }
+  const s = nearRegister();
+  if (s && !s.robbed) { coopBuyFood(); return; }
   const h = houses.find(h => !h.renovated && Math.hypot(h.x - player.x, h.z - player.z) < 7);
   if (h) { coopRenovate(); return; }
 }
@@ -1566,6 +1813,112 @@ function hostDrink(bid: number): void {
   mpSendMsg({ t: 'cevent', k: 'drink', bid, left: b.charges });
   applyEvent({ k: 'drink', bid, left: b.charges });
 }
+
+// ------------------------------------------------------------
+// Инвентарь (Tab) и окно лута ящика (E) — в духе Rust
+// ------------------------------------------------------------
+function byIdEl(id: string): HTMLElement { return document.getElementById(id)!; }
+
+export function coopToggleInv(): void {
+  if (G.overlay === 'inv') { closeInvPanel(); return; }
+  if (G.overlay !== null) return;
+  G.overlay = 'inv';
+  renderInvPanel();
+  byIdEl('invPanel').classList.remove('hidden');
+  if (document.pointerLockElement) document.exitPointerLock();
+  sfx.select();
+}
+
+export function closeInvPanel(): void {
+  if (G.overlay !== 'inv') return;
+  byIdEl('invPanel').classList.add('hidden');
+  G.overlay = null;
+  relock();
+}
+
+function renderInvPanel(): void {
+  const grid = byIdEl('invGrid');
+  const slots: { label: string; n: number | string; dim?: boolean; active?: boolean }[] = [];
+  const order: WType[] = ['fist', 'knuckle', 'rebar', 'brick', 'revolver'];
+  order.forEach((w, i) => slots.push({
+    label: (i + 1) + ' · ' + W_NAME[w], n: has[w] ? 'в руках' : 'нет', dim: !has[w], active: curW === w
+  }));
+  slots.push({ label: 'Еда (Q)', n: foodStock, dim: foodStock <= 0 });
+  slots.push({ label: 'Патроны', n: ammoStock, dim: ammoStock <= 0 });
+  slots.push({ label: 'Металл', n: inv.scrap, dim: inv.scrap <= 0 });
+  slots.push({ label: 'Ткань', n: inv.cloth, dim: inv.cloth <= 0 });
+  slots.push({ label: 'Аптечка (H)', n: inv.medkit, dim: inv.medkit <= 0 });
+  grid.innerHTML = '';
+  for (const s of slots) {
+    const d = document.createElement('div');
+    d.className = 'slot' + (s.dim ? ' dim' : '') + (s.active ? ' active' : '');
+    const b = document.createElement('b');
+    b.textContent = s.label;
+    const i = document.createElement('i');
+    i.textContent = String(s.n);
+    d.append(b, i);
+    grid.appendChild(d);
+  }
+}
+
+export function coopUseMedkit(): void {
+  if (inv.medkit <= 0) { addFloat('Аптечек нет', '#cfc4b0'); return; }
+  if (hp >= 100) { addFloat('Силы полны', '#cfc4b0'); return; }
+  inv.medkit--;
+  hp = Math.min(100, hp + 50);
+  addFloat('Аптечка: +50 сил', '#9ad89a');
+  sfx.gulp();
+  if (G.overlay === 'inv') renderInvPanel();
+}
+
+export function coopTryOpenLoot(): void {
+  const l = loots.find(x => !x.looted && Math.hypot(x.x - player.x, x.z - player.z) < 2.4);
+  if (!l) return;
+  openLoot = l;
+  renderLootPanel();
+  G.overlay = 'loot';
+  byIdEl('lootPanel').classList.remove('hidden');
+  if (document.pointerLockElement) document.exitPointerLock();
+  sfx.creakOpen();
+}
+
+export function closeLootPanel(): void {
+  if (G.overlay !== 'loot') return;
+  openLoot = null;
+  byIdEl('lootPanel').classList.add('hidden');
+  G.overlay = null;
+  relock();
+}
+
+function renderLootPanel(): void {
+  const list = byIdEl('lootList');
+  list.innerHTML = '';
+  if (!openLoot) return;
+  for (const s of openLoot.contents) {
+    const d = document.createElement('div');
+    d.className = 'lootRow';
+    const sp = document.createElement('span');
+    sp.textContent = ITEM_NAME[s.item];
+    const b = document.createElement('b');
+    b.textContent = '×' + s.n;
+    d.append(sp, b);
+    list.appendChild(d);
+  }
+}
+
+export function coopTakeLoot(): void {
+  const l = openLoot;
+  closeLootPanel();
+  if (!l || l.looted) return;
+  markLooted(l.id);
+  sfx.coin();
+  if (isCoopHost) hostLoot(l.id, mpMyId());
+  else mpSendMsg({ t: 'caction', k: 'loot', lid: l.id });
+}
+
+byIdEl('lootTake').addEventListener('click', () => coopTakeLoot());
+byIdEl('lootClose').addEventListener('click', () => closeLootPanel());
+byIdEl('invClose').addEventListener('click', () => closeInvPanel());
 
 // ------------------------------------------------------------
 // Финал

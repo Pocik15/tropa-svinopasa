@@ -129,9 +129,22 @@
         <span id="coopWeapon"></span><span id="coopPigs"></span>
       </div>
       <div id="coopHint"></div>
-      <div id="coopKeys">WASD — идти · ЛКМ — бить · E — действие · Q — поесть · R — патроны · T — грабить · 1-5 — оружие · Space — прыжок</div>
+      <div id="coopKeys">WASD — идти · ЛКМ — бить · E — действие/ящик · Q — поесть · R — патроны · T — грабить кассу · H — аптечка · Tab — инвентарь · 1-5 — оружие · Space — прыжок</div>
     </div>
     <div id="coopHurt"></div>
+
+    <div id="invPanel" class="panel hidden">
+      <h2>ИНВЕНТАРЬ</h2>
+      <div id="invGrid"></div>
+      <button id="invClose" class="btn2">ЗАКРЫТЬ (Esc)</button>
+    </div>
+
+    <div id="lootPanel" class="panel hidden">
+      <h2>ЯЩИК</h2>
+      <div id="lootList"></div>
+      <button id="lootTake" class="btn2 take">ВЗЯТЬ ВСЁ (E)</button>
+      <button id="lootClose" class="btn2">ЗАКРЫТЬ (Esc)</button>
+    </div>
 
     <div id="coopEnd" class="panel hidden">
       <h2 id="coopEndTitle"></h2>

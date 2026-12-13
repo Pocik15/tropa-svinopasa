@@ -22,11 +22,12 @@ import { openSettings, closeSettings } from './game/settings';
 import { openConsole, closeConsole, closeUiOverlay, isUiOverlay } from './game/devconsole';
 import { updateAmbient } from './world/ambient';
 import { preloadModels, type AnimHandle } from './world/models';
-import { initMultiplayer, wireMpPanel, openMpPanel, closeMpPanel, updateMultiplayer, mpConnected, mpIsHost } from './game/multiplayer';
+import { initMultiplayer, wireMpPanel, openMpPanel, closeMpPanel, updateMultiplayer, mpConnected, mpIsHost, mpHost, mpJoin, getRemoteIds } from './game/multiplayer';
 import {
   startCoopHost, coopUpdate, coopAttack, coopInteract, coopJump, coopEat, coopBuyFood,
   coopBuyAmmo, coopRob, coopSwitchWeapon, coopIsRunning, coopRestartAll,
-  coopSkipCut, coopCutsceneActive, coopGuestReady, coopDebugSolo
+  coopSkipCut, coopCutsceneActive, coopGuestReady, coopDebugSolo,
+  coopToggleInv, closeInvPanel, closeLootPanel, coopUseMedkit, coopTakeLoot
 } from './game/coop';
 
 // ============================================================
@@ -76,11 +77,13 @@ window.addEventListener('keydown', e => {
     return;
   }
   keys[e.code] = true;
-  if (['Space', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(e.code)) e.preventDefault();
+  if (['Space', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Tab'].includes(e.code)) e.preventDefault();
   initAudio();
-  // Esc — настройки; L — консоль
+  // Esc — настройки/панели; L — консоль
   if (e.code === 'Escape') {
     if (G.overlay === 'settings') closeSettings();
+    else if (G.overlay === 'inv') { closeInvPanel(); return; }
+    else if (G.overlay === 'loot') { closeLootPanel(); return; }
     else if (isUiOverlay(G.overlay)) closeUiOverlay();
     else if (G.overlay === null) openSettings();
     return;
@@ -91,6 +94,8 @@ window.addEventListener('keydown', e => {
     return;
   }
   if (isUiOverlay(G.overlay)) return;
+  // E в окне лута ящика — «взять всё»
+  if (G.overlay === 'loot' && e.code === 'KeyE') { coopTakeLoot(); return; }
   if (G.state === 'title' && (e.code === 'Space' || e.code === 'Enter')) { startGame(); return; }
   // кооп-режим: свои клавиши
   if (G.state === 'coop' && G.overlay === null) {
@@ -100,6 +105,8 @@ window.addEventListener('keydown', e => {
     if (e.code === 'KeyQ') { coopEat(); return; }
     if (e.code === 'KeyR') { coopBuyAmmo(); return; }
     if (e.code === 'KeyT') { coopRob(); return; }
+    if (e.code === 'KeyH') { coopUseMedkit(); return; }
+    if (e.code === 'Tab') { coopToggleInv(); return; }
     if (e.code.startsWith('Digit')) {
       const n = +e.code.slice(5) - 1;
       if (n >= 0 && n < 5) coopSwitchWeapon(n);
@@ -378,7 +385,7 @@ void (async function boot(): Promise<void> {
   ui.fade.style.opacity = '0'; // убрать чёрную шторку загрузки
   requestAnimationFrame(loop);
 
-  // отладка чёрной кляксы: ?blob — сольный кооп + скан сцены, лог в файл
+// отладка чёрной кляксы: ?blob — сольный кооп + скан сцены, лог в файл
   if (dbg) {
     const dlog = (m: string): void => { console.log(m); (window as unknown as { tropaLog?: (s: string) => void }).tropaLog?.(m); };
     dlog('DEBUG blob mode, coop start');
@@ -411,5 +418,51 @@ void (async function boot(): Promise<void> {
         dlog('DEBUG scan end');
       }, 2500);
     }, 1500);
+  }
+
+  // автотест коопа: ?autotest=host|guest — автоматическое лобби + готовность,
+  // весь обмен сообщениями пишется в debug.log (проверка на двух экземплярах)
+  const at = new URLSearchParams(location.search).get('autotest');
+  if (at === 'host' || at === 'guest') {
+    const host = at === 'host';
+    const alog = (m: string): void => { console.log('AT ' + m); dlog0('AT ' + m); };
+    alog('begin ' + at);
+    window.addEventListener('error', e => alog('ERRWIN: ' + e.message));
+    window.addEventListener('unhandledrejection', e => alog('ERRREJ: ' + String(e.reason)));
+    const beat = setInterval(() =>
+      alog('state=' + G.state + ' mp=' + mpConnected() + ' built=' + coopIsRunning()), 2500);
+    if (host) {
+      void mpHost('AutoHost');
+      const h = setInterval(() => {
+        if (mpIsHost()) {
+          clearInterval(h);
+          alog('host connected, startCoopHost');
+          startCoopHost();
+          // «ГОТОВ» только когда гость из второго экземпляра уже в лобби
+          const w = setInterval(() => {
+            if (getRemoteIds().length > 0) {
+              clearInterval(w);
+              setTimeout(() => { alog('host ready (guest present)'); coopGuestReady(); }, 1200);
+            }
+          }, 300);
+        }
+      }, 300);
+    } else {
+      mpJoin('127.0.0.1:25565', 'AutoGuest');
+      const g = setInterval(() => {
+        const p = document.getElementById('coopReady');
+        if (p && !p.classList.contains('hidden')) {
+          clearInterval(g);
+          setTimeout(() => { alog('guest ready'); coopGuestReady(); }, 1200);
+        }
+      }, 300);
+    }
+    const ok = setInterval(() => {
+      if (coopIsRunning()) {
+        clearInterval(ok);
+        alog('AUTOTEST OK coop world built');
+        setTimeout(() => { alog('AUTOTEST STILL ALIVE'); clearInterval(beat); }, 6000);
+      }
+    }, 500);
   }
 })();

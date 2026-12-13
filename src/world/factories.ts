@@ -131,8 +131,20 @@ export function makeNPC(opts: NpcOpts = {}): THREE.Group {
     belly.position.set(0, 0.72, 0.08); belly.scale.set(1.2, 0.9, 1);
     g.add(belly);
   }
-  g.add(box(0.13, 0.5, 0.15, jacket, -0.32 * fat, 0.82, 0));
-  g.add(box(0.13, 0.5, 0.15, jacket, 0.32 * fat, 0.82, 0));
+  // руки: шарниры в плечах, свисают вниз, на концах кисти.
+  // userData.arms — для поз (поднятые руки при ограблении)
+  const arms: THREE.Group[] = [];
+  for (const sx of [-1, 1]) {
+    const pivot = new THREE.Group();
+    pivot.position.set(sx * 0.32 * fat, 1.08, 0);
+    const arm = box(0.13, 0.5, 0.15, jacket, 0, -0.25, 0);
+    pivot.add(arm);
+    const hand = box(0.11, 0.11, 0.12, skin, 0, -0.55, 0);
+    pivot.add(hand);
+    g.add(pivot);
+    arms.push(pivot);
+  }
+  g.userData.arms = arms;
   // чиби-голова: крупная, с глазами — казуальный «мультяшный» силуэт
   const head = new THREE.Mesh(new THREE.SphereGeometry(0.21, 12, 10), skin);
   head.position.y = 1.33; head.castShadow = true;
@@ -173,6 +185,47 @@ export function makeNPC(opts: NpcOpts = {}): THREE.Group {
     g.add(c);
   }
   return g;
+}
+
+/** Поза «сдался»: руки вверх (V-образно). Работает на NPC из makeNPC. */
+export function setHandsUp(g: THREE.Object3D, up: boolean): void {
+  const arms = g.userData.arms as THREE.Group[] | undefined;
+  if (!arms || arms.length < 2) return;
+  arms[0].rotation.z = up ? -2.85 : 0;
+  arms[1].rotation.z = up ? 2.85 : 0;
+}
+
+export type HeldWeapon = 'knuckle' | 'rebar' | 'brick' | 'revolver';
+
+/** Оружие в правой кисти NPC (модель смотрит в -Z). */
+export function attachWeapon(g: THREE.Group, w: HeldWeapon): void {
+  const old = g.userData.heldWeapon as THREE.Object3D | undefined;
+  if (old) { old.parent?.remove(old); }
+  const held = new THREE.Group();
+  held.position.set(0.32, 0.5, -0.02);
+  if (w === 'knuckle') {
+    held.add(box(0.13, 0.13, 0.14, lam({ color: 0xb8b8c0 }), 0, 0, -0.02, false));
+  } else if (w === 'rebar') {
+    const rod = new THREE.Mesh(new THREE.CylinderGeometry(0.022, 0.022, 1.05, 5), lam({ color: 0x8a6a5a }));
+    rod.rotation.x = -Math.PI / 2 + 0.35; // вперёд и слегка вверх
+    rod.position.set(0, 0.16, -0.42);
+    rod.castShadow = true;
+    held.add(rod);
+  } else if (w === 'brick') {
+    held.add(box(0.16, 0.09, 0.26, lam({ color: 0xb05038 }), 0, 0.02, -0.1, false));
+  } else {
+    const barrel = new THREE.Mesh(new THREE.CylinderGeometry(0.026, 0.026, 0.3, 6), lam({ color: 0x2a2a2e }));
+    barrel.rotation.x = -Math.PI / 2;
+    barrel.position.set(0, 0.06, -0.2);
+    const drum = new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.035, 0.05, 8), lam({ color: 0x3a3a40 }));
+    drum.rotation.x = -Math.PI / 2;
+    drum.position.set(0, 0.05, -0.05);
+    const grip = box(0.045, 0.13, 0.06, lam({ color: 0x4a3428 }), 0, -0.06, 0.02, false);
+    grip.rotation.x = 0.25;
+    held.add(barrel, drum, grip);
+  }
+  g.add(held);
+  g.userData.heldWeapon = held;
 }
 
 export function makeHorse(): THREE.Group {
@@ -378,8 +431,7 @@ export function skyDome(top: string, mid: string, horizon?: string): THREE.Mesh 
     new THREE.MeshBasicMaterial({ map: t, side: THREE.BackSide, fog: false }));
 }
 
-export function makeStars(): THREE.Points {
-  const pts: number[] = [];
+export function makeStars(): THREE.Points {  const pts: number[] = [];
   for (let i = 0; i < 240; i++) {
     const a = Math.random() * Math.PI * 2, e = 0.12 + Math.random() * 1.3, r = 300;
     pts.push(r * Math.cos(e) * Math.cos(a), r * Math.sin(e), r * Math.cos(e) * Math.sin(a));

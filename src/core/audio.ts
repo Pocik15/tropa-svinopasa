@@ -42,17 +42,165 @@ export function beep(f0: number, f1: number, dur: number, type: OscillatorType, 
   } catch { /* игнорируем */ }
 }
 
+// ------------------------------------------------------------
+// Качественный синтез эффектов: шумовые буферы, фильтры, огибающие.
+// Каждая «дорожка» — несколько слоёв (тело + щелчок + хвост).
+// ------------------------------------------------------------
+let noiseBuf: AudioBuffer | null = null;
+function getNoise(): AudioBuffer | null {
+  if (!AC) return null;
+  if (!noiseBuf) {
+    try {
+      noiseBuf = AC.createBuffer(1, AC.sampleRate, AC.sampleRate);
+      const d = noiseBuf.getChannelData(0);
+      for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
+    } catch { return null; }
+  }
+  return noiseBuf;
+}
+
+interface NoiseOpts {
+  dur: number; vol: number;
+  f0: number; f1?: number;          // полоса фильтра ( sweep )
+  q?: number;                        // резонанс
+  type?: BiquadFilterType;           // lowpass | bandpass | highpass
+  attack?: number;                   // доля атаки
+  delay?: number;                    // задержка старта, сек
+}
+
+function noiseHit(o: NoiseOpts, delay = 0): void {
+  if (!AC) return;
+  try {
+    const buf = getNoise();
+    if (!buf) return;
+    const t0 = AC.currentTime + (o.delay ?? 0) + delay;
+    const src = AC.createBufferSource();
+    src.buffer = buf;
+    src.loop = true;
+    const f = AC.createBiquadFilter();
+    f.type = o.type ?? 'bandpass';
+    f.Q.value = o.q ?? 1;
+    f.frequency.setValueAtTime(o.f0, t0);
+    if (o.f1 !== undefined) f.frequency.exponentialRampToValueAtTime(Math.max(20, o.f1), t0 + o.dur);
+    const g = AC.createGain();
+    const a = o.attack ?? 0.004;
+    g.gain.setValueAtTime(0.0001, t0);
+    g.gain.exponentialRampToValueAtTime(Math.max(0.0002, o.vol * volSfx), t0 + a);
+    g.gain.exponentialRampToValueAtTime(0.0002, t0 + o.dur);
+    src.connect(f); f.connect(g); g.connect(AC.destination);
+    src.start(t0);
+    src.stop(t0 + o.dur + 0.05);
+  } catch { /* игнорируем */ }
+}
+
+function thump(f0: number, f1: number, dur: number, vol: number, delay = 0): void {
+  if (!AC) return;
+  try {
+    const t0 = AC.currentTime + delay;
+    const o = AC.createOscillator();
+    const g = AC.createGain();
+    o.type = 'sine';
+    o.frequency.setValueAtTime(f0, t0);
+    o.frequency.exponentialRampToValueAtTime(Math.max(20, f1), t0 + dur);
+    g.gain.setValueAtTime(vol * volSfx, t0);
+    g.gain.exponentialRampToValueAtTime(0.001, t0 + dur);
+    o.connect(g); g.connect(AC.destination);
+    o.start(t0); o.stop(t0 + dur + 0.02);
+  } catch { /* игнорируем */ }
+}
+
 export const sfx = {
-  oink: () => { beep(320, 130, 0.12, 'square', 0.08); setTimeout(() => beep(270, 100, 0.1, 'square', 0.06), 90); },
-  thud: () => beep(95, 38, 0.22, 'sawtooth', 0.2),
-  punch: () => beep(180, 60, 0.12, 'square', 0.15),
-  whoosh: () => beep(400, 900, 0.12, 'sine', 0.05),
+  // свинья: два «хрюка» с формантным фильтром
+  oink: () => {
+    noiseHit({ dur: 0.13, vol: 0.1, f0: 420, f1: 160, q: 3, type: 'bandpass' });
+    thump(210, 110, 0.12, 0.1);
+    setTimeout(() => {
+      noiseHit({ dur: 0.1, vol: 0.07, f0: 380, f1: 140, q: 3, type: 'bandpass' });
+      thump(180, 95, 0.1, 0.07);
+    }, 110);
+  },
+  // глухой удар телом + шлепок
+  thud: () => {
+    thump(115, 42, 0.2, 0.24);
+    noiseHit({ dur: 0.07, vol: 0.12, f0: 500, f1: 160, q: 0.8, type: 'lowpass' });
+  },
+  // кулак: щелчок + короткий бас
+  punch: () => {
+    noiseHit({ dur: 0.05, vol: 0.14, f0: 1800, f1: 500, q: 0.7, type: 'bandpass' });
+    thump(190, 70, 0.09, 0.16);
+  },
+  // свист замаха
+  whoosh: () => noiseHit({ dur: 0.2, vol: 0.05, f0: 350, f1: 1500, q: 1.4, type: 'bandpass', attack: 0.06 }),
   creak: () => beep(150, 120, 0.06, 'triangle', 0.015),
-  select: () => beep(500, 700, 0.08, 'square', 0.05),
-  advance: () => beep(600, 400, 0.05, 'triangle', 0.035),
-  land: () => beep(120, 60, 0.09, 'sine', 0.09),
-  coin: () => { beep(700, 700, 0.07, 'square', 0.06); setTimeout(() => beep(1050, 1050, 0.1, 'square', 0.06), 70); },
-  neigh: () => { beep(500, 220, 0.35, 'sawtooth', 0.05); setTimeout(() => beep(420, 180, 0.3, 'sawtooth', 0.04), 200); }
+  // скрип открытой крышки ящика
+  creakOpen: () => {
+    beep(85, 65, 0.3, 'sawtooth', 0.022);
+    noiseHit({ dur: 0.28, vol: 0.03, f0: 700, f1: 300, q: 4, type: 'bandpass', attack: 0.05 });
+  },
+  select: () => {
+    beep(660, 660, 0.05, 'square', 0.04);
+    setTimeout(() => beep(880, 880, 0.07, 'square', 0.04), 55);
+  },
+  advance: () => beep(600, 420, 0.05, 'triangle', 0.035),
+  // приземление
+  land: () => {
+    noiseHit({ dur: 0.09, vol: 0.1, f0: 300, f1: 120, q: 0.8, type: 'lowpass' });
+    thump(95, 50, 0.09, 0.12);
+  },
+  // монеты/покупка: звон + шелест
+  coin: () => {
+    beep(880, 880, 0.06, 'square', 0.05);
+    setTimeout(() => beep(1318, 1318, 0.1, 'square', 0.05), 65);
+    noiseHit({ dur: 0.12, vol: 0.02, f0: 5000, f1: 7000, q: 2, type: 'bandpass', delay: 0.06 });
+  },
+  // выстрел револьвера: резкий щелчок, тело, эхо
+  shot: () => {
+    noiseHit({ dur: 0.045, vol: 0.3, f0: 4000, f1: 1200, q: 0.6, type: 'highpass' });
+    noiseHit({ dur: 0.16, vol: 0.18, f0: 900, f1: 180, q: 0.8, type: 'lowpass' });
+    thump(160, 55, 0.14, 0.22);
+    noiseHit({ dur: 0.3, vol: 0.05, f0: 500, f1: 200, q: 0.7, type: 'bandpass', attack: 0.02, delay: 0.12 });
+  },
+  // шаг: мягкий шорох, каждый раз чуть другой
+  step: () => {
+    const f = 350 + Math.random() * 250;
+    noiseHit({ dur: 0.055, vol: 0.035, f0: f, f1: f * 0.5, q: 0.9, type: 'lowpass' });
+  },
+  // еда: хруст — три укуса
+  crunch: () => {
+    for (let i = 0; i < 3; i++) {
+      setTimeout(() => noiseHit({
+        dur: 0.06, vol: 0.09, f0: 1400 + Math.random() * 600, f1: 500, q: 1.2, type: 'bandpass'
+      }), i * 110);
+    }
+  },
+  // глоток
+  gulp: () => {
+    thump(330, 120, 0.14, 0.1);
+    noiseHit({ dur: 0.12, vol: 0.04, f0: 800, f1: 300, q: 2, type: 'bandpass' });
+  },
+  // касса: «динь» + звон монет
+  ding: () => {
+    beep(1568, 1568, 0.35, 'sine', 0.07);
+    beep(2093, 2093, 0.28, 'sine', 0.045);
+    noiseHit({ dur: 0.1, vol: 0.03, f0: 6000, f1: 8000, q: 2, type: 'bandpass' });
+  },
+  // тревога при ограблении
+  alarm: () => {
+    for (let i = 0; i < 4; i++) {
+      setTimeout(() => beep(i % 2 ? 950 : 720, i % 2 ? 950 : 720, 0.12, 'square', 0.06), i * 140);
+    }
+  },
+  // стон от удара
+  grunt: () => {
+    beep(190, 95, 0.16, 'sawtooth', 0.09);
+    noiseHit({ dur: 0.1, vol: 0.04, f0: 500, f1: 250, q: 2.4, type: 'bandpass' });
+  },
+  neigh: () => {
+    // ржание: визг с вибрато + выдох
+    beep(640, 300, 0.32, 'sawtooth', 0.05);
+    setTimeout(() => beep(520, 210, 0.28, 'sawtooth', 0.04), 240);
+    noiseHit({ dur: 0.45, vol: 0.022, f0: 1200, f1: 500, q: 1.2, type: 'bandpass', attack: 0.08 });
+  }
 };
 
 // ------------------------------------------------------------

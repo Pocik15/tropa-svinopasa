@@ -1,11 +1,12 @@
 import { G, cheats, relock, addFloat, type Overlay } from './state';
+import { closeMpPanel } from './multiplayer';
 import { sfx } from '../core/audio';
 
 // ============================================================
 // КОНСОЛЬ (L) → команда cheat → пароль 5512 → меню читов
 // ============================================================
 
-const UI_OVERLAYS = ['settings', 'console', 'cheatpass', 'cheatmenu'] as const;
+const UI_OVERLAYS = ['settings', 'console', 'cheatpass', 'cheatmenu', 'mp', 'inv', 'loot'] as const;
 export const isUiOverlay = (o: Overlay): boolean =>
   o !== null && (UI_OVERLAYS as readonly string[]).includes(o);
 
@@ -126,6 +127,7 @@ export function closeUiOverlay(): void {
   if (G.overlay === 'console') closeConsole();
   else if (G.overlay === 'cheatpass') closeCheatPass();
   else if (G.overlay === 'cheatmenu') closeCheatMenu();
+  else if (G.overlay === 'mp') closeMpPanel();
 }
 
 // ---------------- привязка кнопок ----------------

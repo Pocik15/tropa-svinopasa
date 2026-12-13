@@ -20,8 +20,12 @@ function createWindow() {
     webPreferences: { contextIsolation: true, preload: path.join(__dirname, 'preload.cjs') }
   });
   // отладочный флаг из аргументов прокидывается в страницу (?blob)
-  const dbg = process.argv.includes('--blob') ? '?blob=1' : '';
-  win.loadURL('app://game/index.html' + dbg);
+  const q = new URLSearchParams();
+  if (process.argv.includes('--blob')) q.set('blob', '1');
+  if (process.argv.includes('--autotest-host')) q.set('autotest', 'host');
+  if (process.argv.includes('--autotest-guest')) q.set('autotest', 'guest');
+  const qs = q.toString();
+  win.loadURL('app://game/index.html' + (qs ? '?' + qs : ''));
 }
 
 // ============================================================
@@ -78,12 +82,13 @@ function startServer(port) {
         if (!me) return;
         if (m.t === 'join') {
           me.name = String(m.name || me.name).slice(0, 12);
+          me.ver = String(m.ver || '?');
           const players = [];
           for (const c of clients.values()) {
-            if (c !== me && c.state) players.push({ id: c.id, name: c.name, ...c.state });
+            if (c !== me && c.state) players.push({ id: c.id, name: c.name, ver: c.ver || '?', ...c.state });
           }
           mpSend(ws, { t: 'welcome', id: me.id, players });
-          mpBroadcast(wss, { t: 'join', id: me.id, name: me.name }, ws);
+          mpBroadcast(wss, { t: 'join', id: me.id, name: me.name, ver: me.ver }, ws);
         } else if (m.t === 's') {
           me.state = {
             x: +m.x || 0, z: +m.z || 0, yaw: +m.yaw || 0,

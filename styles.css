@@ -108,7 +108,101 @@ html, body { margin: 0; padding: 0; height: 100%; overflow: hidden; background: 
   padding: 8px; border-radius: 8px; border: 2px solid #6a4a8a; background: #181020; color: #fff; }
 #cheatPass .err { color: #ff8a8a; min-height: 24px; margin: 10px 0 0; font-size: 16px; }
 #cheatPass .cont, #cheatMenu .cont { color: #999; font-size: 16px; margin-top: 14px; }
+
+/* ---------- мультиплеер ---------- */
+#mp { top: 16%; width: min(520px, 92vw); text-align: center; background: rgba(8,6,4,0.92);
+  border-radius: 16px; padding: 26px 26px 20px; pointer-events: auto; }
+#mp h2 { color: #ffd97a; margin: 0 0 10px; font-size: 28px; }
+#mp .keys { color: #cfc4b0; font-size: 15px; line-height: 1.5; margin: 0 0 14px; }
+#mp .setrow { display: flex; align-items: center; gap: 10px; margin: 12px 0; font-size: 19px; }
+#mp .setrow span { min-width: 52px; text-align: left; }
+#mp input[type="text"] { flex: 1; font-size: 17px; padding: 7px 10px; border-radius: 8px;
+  background: #241a10; color: #ffe9a8; border: 1px solid #8a5a2b; outline: none; }
+#mp .btn { font-size: 16px; padding: 8px 14px; border-radius: 8px; cursor: pointer;
+  background: #3a2a14; color: #ffd97a; border: 1px solid #8a5a2b; white-space: nowrap; }
+#mp .btn:hover { background: #55401e; }
+#mpStatus { color: #9ad89a; font-size: 16px; min-height: 22px; margin: 10px 0 6px; }
+#mpPlayers { list-style: none; margin: 0 0 8px; padding: 0; color: #ffe9a8; font-size: 17px; }
+#mpPlayers li::before { content: '▸ '; color: #ffd97a; }
+#coopStart { margin-top: 6px; font-size: 16px; padding: 9px 14px; border-radius: 8px; cursor: pointer;
+  background: #2e4a2e; color: #b8f0b0; border: 1px solid #5a8a5a; }
+#coopStart:hover { background: #3e6a3e; }
+
+/* ---------- кооп-режим ---------- */
+#coopHud { position: absolute; left: 0; right: 0; bottom: 0; padding: 14px 18px;
+  pointer-events: none; font-family: inherit; }
+#coopBars { display: flex; flex-direction: column; gap: 5px; width: 240px; }
+.coopbar { display: flex; align-items: center; gap: 8px; font-size: 13px; color: #ffe9a8; }
+.coopbar span { width: 44px; text-align: right; letter-spacing: 1px; }
+.cooptrack { flex: 1; height: 10px; background: rgba(10,8,6,0.7); border-radius: 5px; overflow: hidden; }
+#coopHp { height: 100%; width: 100%; background: #c04838; transition: width 0.3s; }
+#coopHunger { height: 100%; width: 100%; background: #d8a04a; transition: width 0.3s; }
+#coopStats { margin-top: 8px; display: flex; gap: 18px; font-size: 16px; color: #ffe9a8;
+  text-shadow: 1px 1px 2px #000; flex-wrap: wrap; }
+#coopHint { margin-top: 6px; font-size: 17px; color: #ffd97a; min-height: 22px;
+  text-shadow: 1px 1px 2px #000; }
+#coopKeys { margin-top: 4px; font-size: 13px; color: #9a9088; text-shadow: 1px 1px 2px #000; }
+#coopHurt { position: absolute; inset: 0; background: radial-gradient(ellipse at center,
+  transparent 40%, rgba(180,20,20,0.8) 100%); opacity: 0; pointer-events: none;
+  transition: opacity 0.15s; }
+#coopEnd { top: 26%; width: min(520px, 92vw); text-align: center; background: rgba(8,6,4,0.94);
+  border-radius: 16px; padding: 30px 26px; pointer-events: auto; }
+#coopEnd h2 { color: #ffd97a; margin: 0 0 14px; font-size: 32px; }
+#coopEndText { color: #cfc4b0; font-size: 18px; line-height: 1.5; }
+#coopEndBtn { margin-top: 18px; font-size: 17px; padding: 10px 18px; border-radius: 8px;
+  cursor: pointer; background: #3a2a14; color: #ffd97a; border: 1px solid #8a5a2b; }
+
+/* ---------- лобби готовности и катсцена ---------- */
+#coopReady { top: 30%; width: min(440px, 90vw); text-align: center; background: rgba(8,6,4,0.94);
+  border-radius: 16px; padding: 26px; pointer-events: auto; }
+#coopReady h2 { color: #ffd97a; margin: 0 0 12px; font-size: 26px; }
+#coopReadyBtn { font-size: 18px; padding: 10px 22px; border-radius: 8px; cursor: pointer;
+  background: #2e4a2e; color: #b8f0b0; border: 1px solid #5a8a5a; }
+#coopCut { position: absolute; inset: 0; pointer-events: none; }
+.cutbar { position: absolute; left: 0; right: 0; height: 12vh; background: #000; }
+.cutbar.top { top: 0; }
+.cutbar.bottom { bottom: 0; }
+#cutCaption { position: absolute; bottom: 3vh; right: 24px; color: #cfc4b0; font-size: 15px; }
+#coopCutFade { position: absolute; inset: 0; background: #000; opacity: 0;
+  transition: opacity 0.4s; }
 #cheatMenu button { display: block; width: 100%; margin: 10px 0; padding: 12px; font-size: 19px;
   color: #fff; background: rgba(24,14,32,0.9); border: 2px solid #6a4a8a;
   border-radius: 10px; cursor: pointer; transition: 0.15s; }
 #cheatMenu button:hover { border-color: #d8b0ff; color: #f0e0ff; }
+
+/* ---------- инвентарь и лут (в духе Rust) ---------- */
+#invPanel, #lootPanel {
+  top: 20%; width: min(560px, 92vw); text-align: center;
+  background: rgba(24, 21, 17, 0.96);
+  border: 2px solid #4a4238; border-radius: 10px;
+  padding: 22px 24px 18px; pointer-events: auto;
+  box-shadow: 0 10px 40px rgba(0,0,0,0.6);
+}
+#invPanel h2, #lootPanel h2 { color: #cd4b3e; margin: 0 0 14px; font-size: 22px;
+  letter-spacing: 3px; text-transform: uppercase; }
+#invGrid { display: grid; grid-template-columns: repeat(5, 1fr); gap: 8px; margin-bottom: 14px; }
+#invGrid .slot {
+  background: rgba(46, 40, 32, 0.9); border: 1px solid #5a5044;
+  border-radius: 6px; padding: 8px 4px; min-height: 52px;
+  display: flex; flex-direction: column; justify-content: center; gap: 3px;
+}
+#invGrid .slot b { font-size: 12.5px; color: #e8dcc0; font-weight: 600; }
+#invGrid .slot i { font-style: normal; font-size: 15px; color: #ffd97a; font-weight: bold; }
+#invGrid .slot.dim { opacity: 0.38; }
+#invGrid .slot.active { border-color: #cd4b3e; box-shadow: 0 0 0 1px #cd4b3e inset; }
+#lootList { margin: 0 0 14px; text-align: left; }
+#lootList .lootRow {
+  display: flex; justify-content: space-between; align-items: center;
+  background: rgba(46, 40, 32, 0.9); border: 1px solid #5a5044;
+  border-radius: 6px; padding: 9px 14px; margin: 6px 0;
+  font-size: 17px; color: #e8dcc0;
+}
+#lootList .lootRow b { color: #ffd97a; }
+.btn2 {
+  font-size: 15px; padding: 9px 18px; margin: 0 5px; border-radius: 8px;
+  cursor: pointer; background: #3a3226; color: #e8dcc0;
+  border: 1px solid #6a5c48; letter-spacing: 1px;
+}
+.btn2:hover { border-color: #cd4b3e; color: #fff; }
+.btn2.take { background: #6a2a20; color: #ffb8a8; border-color: #cd4b3e; }
+.btn2.take:hover { background: #8a342a; }

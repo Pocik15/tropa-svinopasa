@@ -3,9 +3,12 @@ import * as THREE from 'three';
 // ============================================================
 // ТИПЫ
 // ============================================================
+/** Версия клиента — рассылается в мультиплеере для проверки совместимости. */
+export const APP_VERSION = '1.7.0';
+
 export type GameState = 'title' | 'village' | 'ride' | 'city' | 'market' | 'chase' | 'escape' | 'coop';
 export type Overlay = null | 'dialog' | 'choice' | 'ending' | 'fail' | 'reward'
-  | 'settings' | 'console' | 'cheatpass' | 'cheatmenu' | 'mp';
+  | 'settings' | 'console' | 'cheatpass' | 'cheatmenu' | 'mp' | 'inv' | 'loot';
 export type GfxQuality = 'low' | 'med' | 'high';
 
 /** Читы (открываются через консоль: L → cheat → пароль). */
