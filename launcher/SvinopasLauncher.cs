@@ -1,4 +1,4 @@
-// Тропа свинопаса 3D — лаунчер (мультяшный стиль).
+// Тропа свинопаса 3D — лаунчер (мультяшный стиль, анимации).
 // Проверяет версию на GitHub, при обновлении качает новую игру и запускает её.
 using System;
 using System.Diagnostics;
@@ -33,36 +33,104 @@ class LauncherForm : Form
     readonly Font fPlay = new Font("Segoe UI", 19f, FontStyle.Bold, GraphicsUnit.Point);
     readonly Font fFoot = new Font("Segoe UI", 13f, FontStyle.Bold, GraphicsUnit.Point);
     readonly Font fVer = new Font("Segoe UI", 12f, FontStyle.Bold, GraphicsUnit.Point);
-    readonly Font fBar = new Font("Segoe UI", 10f, FontStyle.Regular, GraphicsUnit.Point);
 
     readonly Rectangle playR = new Rectangle((W - 280) / 2, 170, 280, 54);
     readonly Rectangle updR = new Rectangle(24, H - 34, 190, 24);
-    readonly Rectangle closeR = new Rectangle(W - 38, 0, 38, 30);
-    readonly Rectangle minR = new Rectangle(W - 76, 0, 38, 30);
 
-    bool hPlay, dPlay, hUpd, hClose, hMin;
+    bool hPlay, dPlay, hUpd;
+    // анимационные состояния (текущее -> целевое)
+    float playScale = 1f, playTarget = 1f;
+    float glowA = 0f, glowT = 0f;
+    float upLine = 0f, upLineT = 0f;
+    float barFill = 0f;
+    float cloud1x = 40, cloud2x = 444;
+
+    readonly System.Windows.Forms.Timer anim = new System.Windows.Forms.Timer();
 
     LauncherForm()
     {
-        Text = "Тропа свинопаса 3D";
-        FormBorderStyle = FormBorderStyle.None;
+        Text = "Тропа свинопаса 3D — лаунчер";
+        FormBorderStyle = FormBorderStyle.FixedSingle;
+        MaximizeBox = false;
+        MinimizeBox = true;
         StartPosition = FormStartPosition.CenterScreen;
         DoubleBuffered = true;
         KeyPreview = true;
         ClientSize = new Size(W, H);
+        Icon = MakePigIcon();
 
         Paint += OnPaintEx;
         MouseMove += OnMouseMoveEx;
         MouseDown += OnMouseDownEx;
         MouseUp += OnMouseUpEx;
-        MouseLeave += delegate { hPlay = hUpd = hClose = hMin = false; dPlay = false; Invalidate(); };
+        MouseLeave += delegate { hPlay = hUpd = false; dPlay = false; ApplyTargets(); };
         KeyDown += delegate(object s, KeyEventArgs e)
         {
             if (e.KeyCode == Keys.Enter) StartGame();
             if (e.KeyCode == Keys.Escape) Close();
         };
 
+        anim.Interval = 33;
+        anim.Tick += OnAnimTick;
+        anim.Start();
+
         Load += delegate { CheckUpdates(); };
+    }
+
+    Icon MakePigIcon()
+    {
+        using (var bmp = new Bitmap(32, 32))
+        {
+            using (var g = Graphics.FromImage(bmp))
+            {
+                g.SmoothingMode = SmoothingMode.AntiAlias;
+                using (var b = new SolidBrush(Color.FromArgb(0xb0, 0x3a, 0x66)))
+                {
+                    g.FillPolygon(b, new[] { new Point(7, 11), new Point(11, 2), new Point(15, 9) });
+                    g.FillPolygon(b, new[] { new Point(25, 11), new Point(21, 2), new Point(17, 9) });
+                }
+                using (var b = new SolidBrush(Color.FromArgb(0xf0, 0x78, 0xa8)))
+                    g.FillEllipse(b, 4, 6, 24, 22);
+                using (var b = new SolidBrush(Color.FromArgb(45, 30, 25)))
+                {
+                    g.FillEllipse(b, 10, 12, 3, 5);
+                    g.FillEllipse(b, 19, 12, 3, 5);
+                }
+                using (var b = new SolidBrush(Color.FromArgb(0xd9, 0x4f, 0x7d)))
+                    g.FillEllipse(b, 10, 17, 12, 9);
+                using (var b = new SolidBrush(Color.FromArgb(0x8f, 0x2b, 0x52)))
+                {
+                    g.FillEllipse(b, 13, 20, 2, 3);
+                    g.FillEllipse(b, 17, 20, 2, 3);
+                }
+            }
+            return Icon.FromHandle(bmp.GetHicon());
+        }
+    }
+
+    // ---------- анимация ----------
+
+    void ApplyTargets()
+    {
+        playTarget = hPlay ? 1.06f : 1f;
+        glowT = hPlay ? 70f : 0f;
+        upLineT = hUpd ? 1f : 0f;
+    }
+
+    void OnAnimTick(object s, EventArgs e)
+    {
+        // облака плывут всегда
+        cloud1x += 0.22f;
+        if (cloud1x > W + 60) cloud1x = -120;
+        cloud2x += 0.12f;
+        if (cloud2x > W + 60) cloud2x = -90;
+
+        playScale += (playTarget - playScale) * 0.22f;
+        glowA += (glowT - glowA) * 0.18f;
+        upLine += (upLineT - upLine) * 0.2f;
+        float barT = progress < 0 ? 0f : progress;
+        barFill += (barT - barFill) * 0.3f;
+        Invalidate();
     }
 
     // ---------- отрисовка ----------
@@ -79,7 +147,7 @@ class LauncherForm : Form
         return p;
     }
 
-    void Cloud(Graphics g, int x, int y, int w, int alpha)
+    void Cloud(Graphics g, float x, float y, int w, int alpha)
     {
         int h = w * 20 / 74;
         using (var b = new SolidBrush(Color.FromArgb(alpha, 255, 255, 255)))
@@ -115,8 +183,8 @@ class LauncherForm : Form
         using (var b = new SolidBrush(Color.FromArgb(0xff, 0xd7, 0x5e)))
             g.FillEllipse(b, W - 68, 26, 34, 34);
 
-        Cloud(g, 40, 46, 84, 235);
-        Cloud(g, 444, 100, 58, 205);
+        Cloud(g, cloud1x, 46, 84, 235);
+        Cloud(g, cloud2x, 100, 58, 205);
 
         // трава
         int gy = H - 64;
@@ -132,14 +200,12 @@ class LauncherForm : Form
                 int bh = 6 + (x * 13) % 7;
                 g.FillPolygon(b, new[] { new Point(bx, H), new Point(bx + 4, H - bh), new Point(bx + 8, H) });
             }
-        // ромашки
         using (var wB = new SolidBrush(Color.White))
         using (var yB = new SolidBrush(Color.FromArgb(0xff, 0xd7, 0x5e)))
             for (int x = 60; x < W - 30; x += 137)
             {
                 int dx = x + (x * 3) % 23;
                 int dy2 = gy + 16 + (x * 5) % 26;
-                g.FillEllipse(wB, dx - 4, dy2 - 4, 8, 8);
                 g.FillEllipse(wB, dx - 4, dy2 - 4, 8, 8);
                 g.FillEllipse(yB, dx - 2, dy2 - 2, 4, 4);
             }
@@ -148,7 +214,7 @@ class LauncherForm : Form
         string title = "ТРОПА СВИНОПАСА 3D";
         SizeF ts = g.MeasureString(title, fTitle);
         int sw = (int)ts.Width + 56, sh = 52;
-        Rectangle sr = new Rectangle((W - sw) / 2, 38, sw, sh);
+        Rectangle sr = new Rectangle((W - sw) / 2, 34, sw, sh);
         using (var p = RoundRect(new Rectangle(sr.X, sr.Y + 5, sr.Width, sr.Height), 12))
         using (var b = new SolidBrush(Color.FromArgb(110, 0x4a, 0x2e, 0x0f)))
             g.FillPath(b, p);
@@ -175,7 +241,7 @@ class LauncherForm : Form
         // статус-табличка
         SizeF ss = g.MeasureString(status, fStatus);
         int cw = (int)ss.Width + 40, ch = 32;
-        Rectangle cr = new Rectangle((W - cw) / 2, 108, cw, ch);
+        Rectangle cr = new Rectangle((W - cw) / 2, 104, cw, ch);
         using (var p = RoundRect(new Rectangle(cr.X, cr.Y + 2, cr.Width, cr.Height), ch / 2f))
         using (var b = new SolidBrush(Color.FromArgb(40, 0, 0, 0)))
             g.FillPath(b, p);
@@ -185,29 +251,32 @@ class LauncherForm : Form
         using (var b = new SolidBrush(Color.FromArgb(0x4a, 0x5a, 0x3a)))
             g.DrawString(status, fStatus, b, cr.X + 20, cr.Y + (ch - ss.Height) / 2);
 
-        // прогресс-бар
+        // прогресс-бар (плавное заполнение + остаток в статусе)
         if (progress >= 0)
         {
-            Rectangle pr = new Rectangle((W - 260) / 2, 152, 260, 9);
+            int fw = Math.Max((int)(260 * barFill), 18);
+            Rectangle pr = new Rectangle((W - 260) / 2, 148, 260, 9);
             using (var p = RoundRect(pr, 4.5f))
-            {
-                using (var b = new SolidBrush(Color.FromArgb(140, 255, 255, 255)))
-                    g.FillPath(b, p);
-                int fw = Math.Max((int)(260 * progress), 18);
-                using (var b = new SolidBrush(Color.FromArgb(0xe0, 0x55, 0x88)))
-                {
-                    g.SetClip(p);
-                    g.FillRectangle(b, pr.X, pr.Y, fw, pr.Height);
-                    g.ResetClip();
-                }
-            }
+            using (var b = new SolidBrush(Color.FromArgb(140, 255, 255, 255)))
+                g.FillPath(b, p);
+            Rectangle fr = new Rectangle(pr.X, pr.Y, fw, pr.Height);
+            using (var p = RoundRect(fr, 4.5f))
+            using (var b = new SolidBrush(Color.FromArgb(0xe0, 0x55, 0x88)))
+                g.FillPath(b, p);
         }
 
-        // кнопка ИГРАТЬ
+        // кнопка ИГРАТЬ (масштаб + свечение при наведении, продавливание при клике)
+        int bw = (int)(playR.Width * playScale);
+        int bhh = (int)(playR.Height * playScale);
+        Rectangle bs = new Rectangle(playR.X + (playR.Width - bw) / 2, playR.Y + (playR.Height - bhh) / 2, bw, bhh);
         bool pressed = dPlay && hPlay;
         int dy = pressed ? 3 : 0;
-        Rectangle edge = new Rectangle(playR.X, playR.Y + dy, playR.Width, playR.Height - dy);
-        Rectangle body = new Rectangle(playR.X, playR.Y + dy, playR.Width, playR.Height - dy - 5);
+        Rectangle edge = new Rectangle(bs.X, bs.Y + dy, bs.Width, bs.Height - dy);
+        Rectangle body = new Rectangle(bs.X, bs.Y + dy, bs.Width, bs.Height - dy - 5);
+        if (glowA > 1f)
+            using (var p = RoundRect(new Rectangle(bs.X - 6, bs.Y - 6 + dy, bs.Width + 12, bs.Height + 12), 30f))
+            using (var b = new SolidBrush(Color.FromArgb((int)glowA / 2, 0xf0, 0x78, 0xa8)))
+                g.FillPath(b, p);
         using (var pFull = RoundRect(edge, 27f))
         {
             using (var b = new SolidBrush(Color.FromArgb(0xb0, 0x3a, 0x66)))
@@ -225,8 +294,8 @@ class LauncherForm : Form
         SizeF pw = g.MeasureString(pt, fPlay);
         int snW = 22, gap = 10;
         int total = (int)pw.Width + snW + gap;
-        int sx = playR.X + (playR.Width - total) / 2;
-        int sy = playR.Y + dy + 17;
+        int sx = body.X + (body.Width - total) / 2;
+        int sy = body.Y + (body.Height - 15) / 2;
         using (var b = new SolidBrush(Color.FromArgb(0xb0, 0x3a, 0x66)))
             g.FillEllipse(b, sx, sy, snW, 15);
         using (var b = new SolidBrush(Color.FromArgb(0x8f, 0x2b, 0x52)))
@@ -235,7 +304,7 @@ class LauncherForm : Form
             g.FillEllipse(b, sx + 13, sy + 5, 4, 6);
         }
         float tx = sx + snW + gap;
-        float ty = playR.Y + dy + (playR.Height - 5 - pw.Height) / 2;
+        float ty = body.Y + (body.Height - pw.Height) / 2;
         using (var b = new SolidBrush(Color.FromArgb(150, 0x8f, 0x2b, 0x52)))
             g.DrawString(pt, fPlay, b, tx, ty + 2);
         using (var b = new SolidBrush(Color.White))
@@ -252,9 +321,9 @@ class LauncherForm : Form
             g.DrawString(ut, fFoot, b, updR.X, updR.Y + 1);
         using (var b = new SolidBrush(hUpd ? Color.White : Color.FromArgb(235, 255, 255, 255)))
             g.DrawString(ut, fFoot, b, updR.X, updR.Y);
-        if (hUpd)
+        if (upLine > 0.02f)
             using (var pen = new Pen(Color.White, 1.6f))
-                g.DrawLine(pen, updR.X + 1, updR.Bottom - 4, updR.X + (int)us.Width, updR.Bottom - 4);
+                g.DrawLine(pen, updR.X + 1, updR.Bottom - 4, updR.X + 1 + (int)(us.Width * upLine), updR.Bottom - 4);
 
         SizeF vs = g.MeasureString(verText, fVer);
         Rectangle vr = new Rectangle(W - 24 - (int)vs.Width - 20, H - 36, (int)vs.Width + 20, 24);
@@ -263,20 +332,6 @@ class LauncherForm : Form
             g.FillPath(b, p);
         using (var b = new SolidBrush(Color.White))
             g.DrawString(verText, fVer, b, vr.X + 10, vr.Y + 3);
-
-        // титлбар
-        using (var b = new SolidBrush(Color.FromArgb(0x3a, 0x5a, 0x2e)))
-            g.DrawString("Тропа свинопаса 3D — лаунчер", fBar, b, 14, 7);
-        if (hMin)
-            using (var b = new SolidBrush(Color.FromArgb(30, 0, 0, 0)))
-                g.FillRectangle(b, minR);
-        if (hClose)
-            using (var b = new SolidBrush(Color.FromArgb(0xe0, 0x55, 0x88)))
-                g.FillRectangle(b, closeR);
-        using (var b = new SolidBrush(Color.FromArgb(0x3a, 0x5a, 0x2e)))
-            g.DrawString("—", fBar, b, minR.X + 14, 8);
-        using (var b = new SolidBrush(hClose ? Color.White : Color.FromArgb(0x3a, 0x5a, 0x2e)))
-            g.DrawString("×", fBar, b, closeR.X + 14, 6);
     }
 
     // ---------- мышь ----------
@@ -285,26 +340,18 @@ class LauncherForm : Form
     {
         bool p = playR.Contains(e.Location) && !busy;
         bool u = updR.Contains(e.Location);
-        bool c = closeR.Contains(e.Location);
-        bool m = minR.Contains(e.Location);
-        if (p != hPlay || u != hUpd || c != hClose || m != hMin)
+        if (p != hPlay || u != hUpd)
         {
-            hPlay = p; hUpd = u; hClose = c; hMin = m;
+            hPlay = p; hUpd = u;
+            ApplyTargets();
             Invalidate();
         }
-        Cursor = (p || u || c || m) ? Cursors.Hand : Cursors.Default;
+        Cursor = (p || u) ? Cursors.Hand : Cursors.Default;
     }
 
     void OnMouseDownEx(object s, MouseEventArgs e)
     {
         if (e.Button != MouseButtons.Left) return;
-        if (closeR.Contains(e.Location) || minR.Contains(e.Location)) return;
-        if (e.Y < 30)
-        {
-            ReleaseCapture();
-            SendMessage(Handle, 0xA1, 0x2, 0);
-            return;
-        }
         if (playR.Contains(e.Location) && !busy) { dPlay = true; Invalidate(); }
     }
 
@@ -314,13 +361,11 @@ class LauncherForm : Form
         bool wasDown = dPlay;
         dPlay = false;
         Invalidate();
-        if (closeR.Contains(e.Location)) { Close(); return; }
-        if (minR.Contains(e.Location)) { WindowState = FormWindowState.Minimized; return; }
         if (updR.Contains(e.Location)) { CheckUpdates(); return; }
         if (wasDown && playR.Contains(e.Location) && !busy) StartGame();
     }
 
-    // ---------- логика (как была) ----------
+    // ---------- логика ----------
 
     void Ui(Action a)
     {
@@ -350,6 +395,8 @@ class LauncherForm : Form
     {
         if (busy) return;
         busy = true;
+        hPlay = false;
+        ApplyTargets();
         Ui(delegate { status = "Проверяю обновления..."; progress = -1f; });
         var t = new Thread(delegate()
         {
@@ -378,12 +425,20 @@ class LauncherForm : Form
                     wc.Headers["User-Agent"] = "svinopas-launcher";
                     var done = new ManualResetEvent(false);
                     Exception err = null;
+                    int lastPct = -1;
                     wc.DownloadProgressChanged += (s2, e2) =>
                     {
+                        int pct = e2.ProgressPercentage;
+                        if (pct == lastPct) return;
+                        lastPct = pct;
+                        double remMb = e2.TotalBytesToReceive > 0
+                            ? (e2.TotalBytesToReceive - e2.BytesReceived) / 1048576.0 : -1;
                         Ui(delegate
                         {
-                            status = "Качаю... " + e2.ProgressPercentage + "%";
-                            progress = e2.ProgressPercentage / 100f;
+                            status = remMb >= 0
+                                ? string.Format("Качаю... {0}%  ·  осталось {1:0.0} МБ", pct, remMb)
+                                : string.Format("Качаю... {0}%", pct);
+                            progress = pct / 100f;
                         });
                     };
                     wc.DownloadFileCompleted += (s2, e2) =>
@@ -416,7 +471,6 @@ class LauncherForm : Form
                     if (File.Exists(GamePath))
                     {
                         status = "Нет связи с GitHub — можно играть в текущую версию.";
-                        busy = false;
                     }
                     else
                     {
@@ -445,10 +499,6 @@ class LauncherForm : Form
         }
     }
 
-    [DllImport("user32.dll")]
-    static extern bool ReleaseCapture();
-    [DllImport("user32.dll")]
-    static extern IntPtr SendMessage(IntPtr hWnd, int msg, int wParam, int lParam);
     [DllImport("user32.dll")]
     static extern bool SetProcessDPIAware();
 
