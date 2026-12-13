@@ -4,7 +4,7 @@ import * as THREE from 'three';
 // ТИПЫ
 // ============================================================
 /** Версия клиента — рассылается в мультиплеере для проверки совместимости. */
-export const APP_VERSION = '1.7.0';
+export const APP_VERSION = '1.8.0';
 
 export type GameState = 'title' | 'village' | 'ride' | 'city' | 'market' | 'chase' | 'escape' | 'coop';
 export type Overlay = null | 'dialog' | 'choice' | 'ending' | 'fail' | 'reward'

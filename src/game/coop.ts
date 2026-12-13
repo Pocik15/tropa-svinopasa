@@ -51,6 +51,10 @@ interface Enemy {
   id: number; type: 'brawler' | 'heavy' | 'thrower' | 'gunner' | 'civ_f' | 'civ_h';
   g: THREE.Group; x: number; z: number; yaw: number; hp: number; maxHp: number;
   homeX: number; homeZ: number; aggro: boolean; cd: number; dead: boolean;
+  atkT: number;   // фаза замаха ближника (сек от начала атаки)
+  aim: number;    // 0..1 — насколько стрелок поднял оружие
+  strike: number; // сек до удара в конце замаха (-1 — не атакует)
+  strikeTo: number; // кому наносится удар
 }
 interface Pig {
   id: number; g: THREE.Group; x: number; z: number; yaw: number;
@@ -537,6 +541,20 @@ function buildCoopWorld(seed: number): void {
     houses.push({ id: i, g, x: d.x, z: d.z, renovated: false });
   });
 
+  // зоны без травы/кустов/камней — футпринты зданий с запасом, чтобы не лезли внутрь
+  const noNature: { x1: number; x2: number; z1: number; z2: number }[] = [];
+  const addNo = (cx: number, cz: number, hw: number, hd: number) =>
+    noNature.push({ x1: cx - hw, x2: cx + hw, z1: cz - hd, z2: cz + hd });
+  for (const d of shopDefs) {
+    if (d.kind === 'shop') addNo(d.x, d.z, 5.7, 4.2);
+    else addNo(d.x, d.z + 5.5, 3.7, 3.2); // павильон заправки
+  }
+  for (const d of houseDefs) addNo(d.x, d.z, 4.7, 3.9);
+  addNo(-26, RAIL_Z - 26, 14.2, 10.2); // завод
+  addNo(-14, FARM_Z - 6, 6.2, 4.7); // амбар
+  const natureBlocked = (x: number, z: number) =>
+    noNature.some(r => x > r.x1 && x < r.x2 && z > r.z1 && z < r.z2);
+
   // ---- БОЛЬШОЙ ЗАВОД у железной дороги: лут, трупы, враги ----
   const fx = -26, fz = RAIL_Z - 26; // корпус левее дороги у переезда
   const fw = 26, fd = 18, fh = 7;
@@ -635,18 +653,19 @@ function buildCoopWorld(seed: number): void {
   for (let i = 0; i < 120; i++) {
     const x = (rnd() - 0.5) * (HALF_X * 2 - 8);
     const z = 5 - rnd() * (WORLD_LEN - 30);
-    if (Math.abs(x) < 6) continue; // не на рельсах и не на дороге
+    if (Math.abs(x) < 6 || natureBlocked(x, z)) continue; // не на рельсах, дороге и в зданиях
     world.add(makeBush(rnd, x, z));
   }
   // валуны и грибы у дороги; камни — с коллизией, сквозь них не пройти
   for (let i = 0; i < 26; i++) {
     const isRock = rnd() < 0.6;
     const s = isRock ? 0.5 + rnd() * 0.8 : 0.22 + rnd() * 0.16;
-    const m = spawnModel(isRock ? 'rock' : 'mushroom', s);
-    if (!m) break;
     const side = rnd() < 0.5 ? -1 : 1;
     const x = side * (7 + rnd() * 33);
     const z = 5 - rnd() * (WORLD_LEN - 30);
+    if (natureBlocked(x, z)) continue; // не в зданиях
+    const m = spawnModel(isRock ? 'rock' : 'mushroom', s);
+    if (!m) break;
     m.position.set(x, 0, z);
     m.rotation.y = rnd() * Math.PI * 2;
     world.add(m);
@@ -696,7 +715,7 @@ function buildCoopWorld(seed: number): void {
     do {
       gx = (rnd() - 0.5) * (HALF_X * 2 - 4);
       gz = 8 - rnd() * (WORLD_LEN - 20);
-    } while (Math.abs(gx) < 5.5);
+    } while (Math.abs(gx) < 5.5 || natureBlocked(gx, gz));
     const target = tuft ? (0.25 + rnd() * 0.35) : (0.28 + rnd() * 0.32); // итоговая высота, м
     const s = target / baseH;
     const sy = s * (0.8 + rnd() * 0.6);
@@ -881,7 +900,7 @@ function spawnEnemy(type: Enemy['type'], x: number, z: number, rnd: () => number
   const w = held[type];
   if (w) attachWeapon(g, w);
   const hp = { brawler: 30, heavy: 55, thrower: 30, gunner: 40, civ_f: 20, civ_h: 25 }[type];
-  enemies.push({ id: nextEid++, type, g, x, z, yaw: 0, hp, maxHp: hp, homeX: x, homeZ: z, aggro: false, cd: 0, dead: false });
+  enemies.push({ id: nextEid++, type, g, x, z, yaw: 0, hp, maxHp: hp, homeX: x, homeZ: z, aggro: false, cd: 0, dead: false, atkT: 0, aim: 0, strike: -1, strikeTo: -1 });
 }
 
 // ------------------------------------------------------------
@@ -1103,6 +1122,55 @@ export function coopNetHook(m: Record<string, unknown>): void {
 }
 
 // ------------------------------------------------------------
+// Позы врагов: стрелки целуются из оружия, ближники замахиваются
+// (общая визуальная часть — работает и у гостей)
+// ------------------------------------------------------------
+function nearestPlayerDist(e: Enemy): number {
+  let nd = Math.hypot(player.x - e.x, player.z - e.z);
+  if (isCoopHost) {
+    for (const r of getRemoteStates()) {
+      if (r.scene !== 'coop') continue;
+      const d = Math.hypot(r.x - e.x, r.z - e.z);
+      if (d < nd) nd = d;
+    }
+  }
+  return nd;
+}
+
+function enemyPose(e: Enemy, dt: number): void {
+  const arms = e.g.userData.arms as THREE.Group[] | undefined;
+  if (!arms || arms.length < 2) return;
+  const ra = arms[1], la = arms[0];
+  const ranged = e.type === 'gunner' || e.type === 'thrower';
+  const near = nearestPlayerDist(e);
+  if (ranged) {
+    // прицеливание: обе руки поднимаются, ствол смотрит на цель
+    const want = e.aggro && !e.dead && near < 30 ? 1 : 0;
+    e.aim += (want - e.aim) * Math.min(1, 6 * dt);
+    ra.rotation.x = -1.5 * e.aim;
+    la.rotation.x = -1.1 * e.aim;
+    la.rotation.z = 0.35 * e.aim;
+  } else {
+    if (e.aggro && !e.dead && near < 3) {
+      e.atkT += dt;
+      const cycle = e.type === 'heavy' ? 1.25 : 1.1;
+      const ph = (e.atkT % cycle) / cycle;
+      // замах назад -> резкий удар вперёд -> возврат
+      let rot: number;
+      if (ph < 0.4) rot = 1.0 * (ph / 0.4);
+      else if (ph < 0.55) rot = 1.0 - ((ph - 0.4) / 0.15) * 2.6;
+      else rot = -1.6 * (1 - (ph - 0.55) / 0.45);
+      ra.rotation.x = rot;
+      ra.rotation.z = 0;
+    } else {
+      e.atkT = 0;
+      ra.rotation.x += (0 - ra.rotation.x) * Math.min(1, 8 * dt);
+      ra.rotation.z += (0 - ra.rotation.z) * Math.min(1, 8 * dt);
+    }
+  }
+}
+
+// ------------------------------------------------------------
 // Хост: симуляция
 // ------------------------------------------------------------
 let csT = 0;
@@ -1145,14 +1213,24 @@ function coopUpdateHost(dt: number): void {
         const sp = e.type === 'heavy' ? 1.9 : 2.3;
         moveXZ(e, (dx / d) * sp * dt, (dz / d) * sp * dt);
         e.g.position.set(e.x, Math.abs(Math.sin(G.t * 0.009)) * 0.05, e.z);
-      } else if (e.cd <= 0 && d <= mr + 1.2) {
+      } else if (e.cd <= 0 && d <= mr + 1.2 && e.strike < 0) {
+        // начало атаки: замах, удар через 0.4-0.55 с — можно отпрыгнуть
         e.cd = e.type === 'gunner' ? 2.4 : e.type === 'thrower' ? 2.8 : 1.1;
-        if (e.type === 'gunner') {
-          enemyShoot(e, target);
-        } else if (e.type === 'thrower') {
-          enemyBrick(e, target);
-        } else {
-          hurtPlayerLocal(target.id, 6 + (Math.random() * 6 | 0));
+        e.atkT = 0;
+        e.strike = e.type === 'gunner' ? 0.4 : e.type === 'thrower' ? 0.55 : 0.5;
+        e.strikeTo = target.id;
+      }
+      // удар в конце замаха
+      if (e.strike >= 0) {
+        e.strike -= dt;
+        if (e.strike < 0) {
+          e.strike = -1;
+          const t = playersList.find(c => c.id === e.strikeTo);
+          if (t && Math.hypot(t.x - e.x, t.z - e.z) <= mr + 2.2) {
+            if (e.type === 'gunner') enemyShoot(e, t);
+            else if (e.type === 'thrower') enemyBrick(e, t);
+            else hurtPlayerLocal(t.id, 6 + (Math.random() * 6 | 0));
+          }
         }
       }
     } else {
@@ -1188,8 +1266,7 @@ function coopUpdateHost(dt: number): void {
     csT = 0.1;
     mpSendMsg({
       t: 'cs',
-      m: money, f: foodStock, a: ammoStock,
-      e: enemies.map(e => [e.id, +e.x.toFixed(1), +e.z.toFixed(1), +e.yaw.toFixed(2), e.hp, e.dead ? 1 : 0]),
+      e: enemies.map(e => [e.id, +e.x.toFixed(1), +e.z.toFixed(1), +e.yaw.toFixed(2), e.hp, e.dead ? 1 : 0, e.aggro ? 1 : 0]),
       p: pigs.map(p => [p.id, +p.x.toFixed(1), +p.z.toFixed(1), p.hp, p.safe ? 1 : 0, p.dead ? 1 : 0]),
       l: loots.filter(l => l.looted).map(l => l.id),
       s: shops.filter(s => s.robbed).map(s => s.id),
@@ -1305,38 +1382,22 @@ function applyHit(eid: number, dmg: number, from: number): void {
   if (e.hp <= 0) {
     e.dead = true;
     e.g.visible = false;
-    money += e.type === 'civ_f' ? 0 : 10 + (Math.random() * 20 | 0);
-    mpSendMsg({ t: 'cevent', k: 'kill', eid, money });
+    mpSendMsg({ t: 'cevent', k: 'kill', eid, who: from, bounty: e.type === 'civ_f' ? 0 : 10 + (Math.random() * 20 | 0) });
   }
 }
 
 function hostAction(m: Record<string, unknown>): void {
   const k = m.k as string;
-  if (k === 'eat') {
-    if (foodStock > 0) {
-      foodStock--;
-      hunger = Math.min(100, hunger + 45);
-      mpSendMsg({ t: 'cevent', k: 'stock', f: foodStock });
-      mpSendMsg({ t: 'cevent', k: 'eat' });
-    }
-  } else if (k === 'shot') {
-    if (ammoStock > 0) {
-      ammoStock--;
-      mpSendMsg({ t: 'cevent', k: 'shot', a: ammoStock });
-    }
-  } else if (k === 'buyfood') {
-    if (money >= 15) { money -= 15; foodStock++; mpSendMsg({ t: 'cevent', k: 'stock', m: money, f: foodStock }); }
-  } else if (k === 'buyammo') {
-    if (money >= 25) { money -= 25; ammoStock += 6; mpSendMsg({ t: 'cevent', k: 'stock', m: money, a: ammoStock }); }
-  } else if (k === 'loot') {
-    hostLoot(m.lid as number, m.from as number);
+  const from = (m.from as number) ?? mpMyId();
+  // eat/shot/buyfood/buyammo тут больше нет — еда, патроны и деньги у каждого свои,
+  // актор применяет их у себя локально (см. coopEat/coopBuyFood/coopBuyAmmo/coopAttack)
+  if (k === 'loot') {
+    hostLoot(m.lid as number);
   } else if (k === 'rob') {
     const s = shops.find(s => s.id === m.sid);
     if (s && !s.robbed) {
       s.robbed = true;
       setHandsUpFor(s);
-      const take = 40 + (Math.random() * 40 | 0);
-      money += take; foodStock += 2; ammoStock += 6;
       // ограбление злит окрестных мирных и зовёт охрану
       for (const e of enemies) if (e.type === 'civ_f' && Math.hypot(e.x - s.x, e.z - s.z) < 25) e.type = 'civ_h';
       for (let i = 0; i < 2; i++) {
@@ -1345,7 +1406,7 @@ function hostAction(m: Record<string, unknown>): void {
         const e = enemies[enemies.length - 1];
         e.aggro = true;
       }
-      mpSendMsg({ t: 'cevent', k: 'rob', sid: s.id, m: money, f: foodStock, a: ammoStock, took: take });
+      mpSendMsg({ t: 'cevent', k: 'rob', sid: s.id, who: from });
     }
   } else if (k === 'drink') {
     const b = bases.find(x => x.id === m.bid);
@@ -1355,11 +1416,10 @@ function hostAction(m: Record<string, unknown>): void {
     }
   } else if (k === 'house') {
     const h = houses.find(h => h.id === m.hid);
-    if (h && !h.renovated && money >= 100) {
-      money -= 100;
+    if (h && !h.renovated) {
       h.renovated = true;
       renovateHouse(h);
-      mpSendMsg({ t: 'cevent', k: 'house', hid: h.id, m: money });
+      mpSendMsg({ t: 'cevent', k: 'house', hid: h.id, who: from });
     }
   }
 }
@@ -1375,12 +1435,12 @@ function renovateHouse(h: House): void {
 // Гость: применение состояния хоста и событий
 // ------------------------------------------------------------
 function applyHostState(m: Record<string, unknown>): void {
-  money = m.m as number; foodStock = m.f as number; ammoStock = m.a as number;
+  // деньги/еда/патроны личные — хост их не рассылает
   const es = m.e as number[][];
-  for (const [id, x, z, yaw, hp, dead] of es) {
+  for (const [id, x, z, yaw, hp, dead, ag] of es) {
     const e = enemies.find(x => x.id === id);
     if (!e) continue;
-    e.x = x; e.z = z; e.yaw = yaw; e.hp = hp;
+    e.x = x; e.z = z; e.yaw = yaw; e.hp = hp; e.aggro = ag === 1;
     if (dead === 1 && !e.dead) { e.dead = true; e.g.visible = false; }
     if (!e.dead) { e.g.position.set(e.x, 0, e.z); e.g.rotation.y = e.yaw; }
   }
@@ -1421,43 +1481,31 @@ function addItem(item: LootItem, n: number): void {
 
 function applyEvent(m: Record<string, unknown>): void {
   const k = m.k as string;
-  if (k === 'stock') {
-    if (m.m !== undefined) money = m.m as number;
-    if (m.f !== undefined) foodStock = m.f as number;
-    if (m.a !== undefined) ammoStock = m.a as number;
-  } else if (k === 'eat') {
-    hunger = Math.min(100, hunger + 45);
-    sfx.crunch();
-  } else if (k === 'shot') {
-    if (m.a !== undefined) ammoStock = m.a as number;
-  } else if (k === 'rob') {
+  const mine = m.who !== undefined && m.who === mpMyId();
+  if (k === 'rob') {
     const s = shops.find(x => x.id === m.sid);
     if (s) { s.robbed = true; setHandsUpFor(s); }
-    money = m.m as number; foodStock = m.f as number; ammoStock = m.a as number;
-    addFloat('Ограблено! +' + m.took + 'р', '#ff9a6a');
-    sfx.alarm();
-    sfx.coin();
+    // деньги/еда/патроны актор уже получил локально — остальным только эффекты
+    if (!mine) {
+      addFloat('Касса ограблена!', '#ff9a6a');
+      sfx.alarm();
+      sfx.coin();
+    }
   } else if (k === 'drink') {
     const b = bases.find(x => x.id === m.bid);
-    if (b && b.charges > 0) {
-      b.charges = m.left as number;
-      hp = Math.min(100, hp + 35);
-      hunger = Math.min(100, hunger + 10);
-      addFloat('Алкашка в деле! +35 сил', '#ffb04a');
-      sfx.select();
-    }
+    if (b) b.charges = m.left as number;
+    // прибавка сил — только тому, кто пил (см. coopDrink)
   } else if (k === 'house') {
-    money = m.m as number;
-    addFloat('Дом обновлён! Здесь можно отогреться', '#9ad89a');
+    if (!mine) addFloat('Дом обновлён! Здесь можно отогреться', '#9ad89a');
   } else if (k === 'give') {
-    if (m.who === mpMyId()) {
+    if (mine) {
       const w = m.w as WType;
       has[w] = true;
       addFloat('Найдено оружие: ' + W_NAME[w] + ' (клавиша ' + (['fist', 'knuckle', 'rebar', 'brick', 'revolver'].indexOf(w) + 1) + ')', '#ffd97a');
       if (G.overlay === 'inv') renderInvPanel();
     }
   } else if (k === 'giveitem') {
-    if (m.who === mpMyId()) {
+    if (mine) {
       const item = m.item as LootItem;
       addItem(item, m.n as number);
       addFloat('+' + m.n + ' ' + ITEM_NAME[item], '#ffd97a');
@@ -1466,10 +1514,13 @@ function applyEvent(m: Record<string, unknown>): void {
     }
   } else if (k === 'loot') {
     markLooted(m.lid as number);
-    addFloat(m.msg as string, '#ffd97a');
+    if (!mine) addFloat('Ящик открыт', '#cfc4b0');
   } else if (k === 'kill') {
-    money = m.money as number;
     addFloat('Враг повержен!', '#ffd97a');
+    if (mine) {
+      const b = (m.bounty as number) || 0;
+      if (b > 0) { money += b; addFloat('+' + b + 'р', '#ffd97a'); }
+    }
   } else if (k === 'pig') {
     const p = pigs.find(x => x.id === m.id);
     if (p) p.hp = m.hp as number;
@@ -1509,12 +1560,7 @@ export function coopAttack(): void {
 
   if (w === 'revolver') {
     if (ammoStock <= 0) { addFloat('Нет патронов!', '#ff8a8a'); return; }
-    if (isCoopHost) {
-      ammoStock--;
-      mpSendMsg({ t: 'cevent', k: 'shot', a: ammoStock });
-    } else {
-      mpSendMsg({ t: 'caction', k: 'shot' });
-    }
+    ammoStock--; // патроны личные
     // выстрел: ближайший враг по прицелу
     const dir = new THREE.Vector3(0, 0, -1).applyEuler(new THREE.Euler(player.pitch, player.yaw, 0));
     let best: Enemy | null = null; let bd = 45;
@@ -1529,7 +1575,7 @@ export function coopAttack(): void {
     sfx.shot();
     if (best) {
       const dmg = W_DMG.revolver;
-      if (isCoopHost) applyHit(best.id, dmg, 0);
+      if (isCoopHost) applyHit(best.id, dmg, mpMyId());
       else mpSendMsg({ t: 'chit', eid: best.id, dmg });
     }
     return;
@@ -1557,67 +1603,74 @@ export function coopAttack(): void {
     to.normalize();
     if (to.dot(dir) < 0.4) continue;
     hitAny = true;
-    if (isCoopHost) applyHit(e.id, W_DMG[w], 0);
+    if (isCoopHost) applyHit(e.id, W_DMG[w], mpMyId());
     else mpSendMsg({ t: 'chit', eid: e.id, dmg: W_DMG[w] });
   }
   if (hitAny) { sfx.punch(); addFloat('Удар!', '#ffd97a'); }
   else sfx.whoosh();
 }
 
-function hostLoot(lid: number, from: number): void {
+function hostLoot(lid: number): void {
   const l = loots.find(x => x.id === lid);
   if (!l || l.looted) return;
   l.looted = true;
-  // содержимое детерминировано (genLoot при постройке) — применяем его
-  const personal: ItemStack[] = [];
-  let msg = 'Ящик: ';
+  // содержимое применяет открыватель у себя локально (openerGains),
+  // сюда приходит только мировое состояние: ящик открыт
+  mpSendMsg({ t: 'cevent', k: 'loot', lid, who: mpMyId() });
+  applyEvent({ k: 'loot', lid, who: mpMyId() });
+}
+
+// добыча из ящика — вся открывателю: деньги, еда, патроны и личные ресурсы
+function openerGains(lid: number): void {
+  const l = loots.find(x => x.id === lid);
+  if (!l) return;
   const parts: string[] = [];
   for (const s of l.contents) {
-    if (s.item === 'food' || s.item === 'ammo' || s.item === 'money') {
-      addItem(s.item, s.n);
-      parts.push('+' + s.n + ' ' + ITEM_NAME[s.item]);
-    } else {
-      personal.push(s);
-    }
-  }
-  for (const s of personal) {
-    mpSendMsg({ t: 'cevent', k: 'giveitem', who: from, item: s.item, n: s.n });
-    applyEvent({ k: 'giveitem', who: from, item: s.item, n: s.n });
-    parts.push('+' + s.n + ' ' + ITEM_NAME[s.item] + ' (тебе)');
+    addItem(s.item, s.n);
+    parts.push('+' + s.n + ' ' + ITEM_NAME[s.item]);
   }
   // редкий бонус: в ящике попадается оружие
   if (Math.random() < 0.25) {
     const w: WType = (['knuckle', 'rebar', 'brick', 'revolver'] as WType[])[(Math.random() * 4) | 0];
-    mpSendMsg({ t: 'cevent', k: 'give', who: from, w });
-    applyEvent({ k: 'give', who: from, w });
-    parts.push(W_NAME[w] + ' (тебе)');
+    has[w] = true;
+    parts.push(W_NAME[w] + '!');
   }
-  msg += parts.length ? parts.join(', ') : 'пусто';
-  mpSendMsg({ t: 'cevent', k: 'loot', lid, msg, m: money, f: foodStock, a: ammoStock });
-  applyEvent({ k: 'loot', lid, msg, m: money, f: foodStock, a: ammoStock });
+  addFloat('Ящик: ' + (parts.join(', ') || 'пусто'), '#ffd97a');
+  sfx.select();
+  if (G.overlay === 'inv') renderInvPanel();
 }
 
-// покупка/грабеж вызываются из main.ts по клавишам — только у кассы, внутри
+// покупка/грабеж вызываются из main.ts по клавишам — только у кассы, внутри.
+// деньги, еда и патроны у каждого свои — всё применяется локально
 export function coopBuyFood(): void {
   const s = nearRegister(); if (!s) return;
-  if (isCoopHost) hostAction({ k: 'buyfood' });
-  else mpSendMsg({ t: 'caction', k: 'buyfood' });
+  if (money < 15) { addFloat('Мало денег — еда 15р', '#ff8a8a'); return; }
+  money -= 15; foodStock++;
+  addFloat('Купил еду (-15р)', '#ffd97a');
   sfx.coin();
 }
 export function coopBuyAmmo(): void {
   const s = nearRegister(); if (!s) return;
-  if (isCoopHost) hostAction({ k: 'buyammo' });
-  else mpSendMsg({ t: 'caction', k: 'buyammo' });
+  if (money < 25) { addFloat('Мало денег — патроны 25р', '#ff8a8a'); return; }
+  money -= 25; ammoStock += 6;
+  addFloat('Купил патроны +6 (-25р)', '#ffd97a');
   sfx.coin();
 }
 export function coopRob(): void {
   const s = nearRegister(); if (!s || s.robbed) return;
+  const take = 40 + (Math.random() * 40 | 0);
+  money += take; foodStock += 2; ammoStock += 6;
+  addFloat('Ограблено! +' + take + 'р', '#ff9a6a');
+  sfx.alarm();
+  sfx.coin();
   if (isCoopHost) hostAction({ k: 'rob', sid: s.id });
   else mpSendMsg({ t: 'caction', k: 'rob', sid: s.id });
 }
 export function coopEat(): void {
-  if (isCoopHost) hostAction({ k: 'eat' });
-  else mpSendMsg({ t: 'caction', k: 'eat' });
+  if (foodStock <= 0) { addFloat('Еды нет — купи у кассы (E) или в луте', '#cfc4b0'); return; }
+  foodStock--;
+  hunger = Math.min(100, hunger + 45);
+  sfx.crunch();
 }
 export function coopRenovate(): void {
   let near: House | null = null; let nd = 6;
@@ -1627,6 +1680,9 @@ export function coopRenovate(): void {
     if (d < nd) { nd = d; near = h; }
   }
   if (!near) return;
+  if (money < 100) { addFloat('Нужно 100р на ремонт', '#ff8a8a'); return; }
+  money -= 100;
+  addFloat('Дом отремонтирован (-100р)', '#9ad89a');
   if (isCoopHost) hostAction({ k: 'house', hid: near.id });
   else mpSendMsg({ t: 'caction', k: 'house', hid: near.id });
 }
@@ -1726,7 +1782,7 @@ export function coopUpdate(dt: number): void {
         for (const e of enemies) {
           if (e.dead) continue;
           if (Math.hypot(e.x - b.m.position.x, e.z - b.m.position.z) < 1.6) {
-            if (isCoopHost) applyHit(e.id, W_DMG.brick, 0);
+            if (isCoopHost) applyHit(e.id, W_DMG.brick, mpMyId());
             else mpSendMsg({ t: 'chit', eid: e.id, dmg: W_DMG.brick });
           }
         }
@@ -1747,6 +1803,11 @@ export function coopUpdate(dt: number): void {
     } else if (hunger > 60 && hp < 100) hp = Math.min(100, hp + 2);
   }
   if (hurtFlashT > 0) hurtFlashT -= dt;
+
+  // позы врагов: прицеливание стрелков, замахи ближников — на всех клиентах
+  for (const e of enemies) {
+    if (!e.dead) enemyPose(e, dt);
+  }
 
   // симуляция / приём состояния
   if (isCoopHost) coopUpdateHost(dt);
@@ -1797,13 +1858,17 @@ export function coopInteract(): void {
   if (h) { coopRenovate(); return; }
 }
 
-// алкашка: у костра восполняем силы (заряды у базы общие)
+// алкашка: у костра восполняем силы (заряды у базы общие, прибавка сил — личная)
 export function coopDrink(): void {
   const b = bases.find(b => Math.hypot(b.x - player.x, b.z - player.z) < 3);
   if (!b) return;
   if (b.charges <= 0) { addFloat('Алкашка кончилась...', '#cfc4b0'); return; }
   if (isCoopHost) hostDrink(b.id);
   else mpSendMsg({ t: 'caction', k: 'drink', bid: b.id });
+  hp = Math.min(100, hp + 35);
+  hunger = Math.min(100, hunger + 10);
+  addFloat('Алкашка в деле! +35 сил', '#ffb04a');
+  sfx.select();
 }
 
 function hostDrink(bid: number): void {
@@ -1911,8 +1976,8 @@ export function coopTakeLoot(): void {
   closeLootPanel();
   if (!l || l.looted) return;
   markLooted(l.id);
-  sfx.coin();
-  if (isCoopHost) hostLoot(l.id, mpMyId());
+  openerGains(l.id); // всё содержимое — открывателю
+  if (isCoopHost) hostLoot(l.id);
   else mpSendMsg({ t: 'caction', k: 'loot', lid: l.id });
 }
 
@@ -1928,7 +1993,7 @@ function showCoopEnd(win: boolean): void {
   el.classList.remove('hidden');
   document.getElementById('coopEndTitle')!.textContent = win ? 'ГОН УДАЛСЯ!' : 'СВИНЬИ ПОТЕРЯНЫ';
   document.getElementById('coopEndText')!.textContent = win
-    ? 'Стадо в загоне. Команда заработала ' + money + 'р. Настоящие свинопасы 90-х!'
+    ? 'Стадо в загоне. Ты заработал ' + money + 'р. Настоящий свинопас 90-х!'
     : 'Все свиньи разбежались или сгинули по дороге. Попробуйте снова — вместе!';
   if (document.pointerLockElement) document.exitPointerLock();
 }

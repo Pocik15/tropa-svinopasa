@@ -197,34 +197,35 @@ export function setHandsUp(g: THREE.Object3D, up: boolean): void {
 
 export type HeldWeapon = 'knuckle' | 'rebar' | 'brick' | 'revolver';
 
-/** Оружие в правой кисти NPC (модель смотрит в -Z). */
+/** Оружие в правой кисти NPC: крепится к пивоту руки, чтобы двигалось при замахе.
+ *  Ориентировано вдоль руки (-Y): опущена — ствол вниз, поднята для прицеливания — вперёд. */
 export function attachWeapon(g: THREE.Group, w: HeldWeapon): void {
   const old = g.userData.heldWeapon as THREE.Object3D | undefined;
   if (old) { old.parent?.remove(old); }
   const held = new THREE.Group();
-  held.position.set(0.32, 0.5, -0.02);
+  const arms = g.userData.arms as THREE.Group[] | undefined;
+  const parent = arms && arms.length > 1 ? arms[1] : g;
+  held.position.set(0, -0.52, 0.02); // у кисти
   if (w === 'knuckle') {
-    held.add(box(0.13, 0.13, 0.14, lam({ color: 0xb8b8c0 }), 0, 0, -0.02, false));
+    held.add(box(0.13, 0.13, 0.14, lam({ color: 0xb8b8c0 }), 0, -0.05, -0.02, false));
   } else if (w === 'rebar') {
     const rod = new THREE.Mesh(new THREE.CylinderGeometry(0.022, 0.022, 1.05, 5), lam({ color: 0x8a6a5a }));
-    rod.rotation.x = -Math.PI / 2 + 0.35; // вперёд и слегка вверх
-    rod.position.set(0, 0.16, -0.42);
+    rod.position.set(0, -0.5, -0.05); // прут вдоль руки, как копьё
     rod.castShadow = true;
     held.add(rod);
   } else if (w === 'brick') {
-    held.add(box(0.16, 0.09, 0.26, lam({ color: 0xb05038 }), 0, 0.02, -0.1, false));
+    held.add(box(0.16, 0.09, 0.26, lam({ color: 0xb05038 }), 0, -0.06, -0.1, false));
   } else {
     const barrel = new THREE.Mesh(new THREE.CylinderGeometry(0.026, 0.026, 0.3, 6), lam({ color: 0x2a2a2e }));
-    barrel.rotation.x = -Math.PI / 2;
-    barrel.position.set(0, 0.06, -0.2);
+    barrel.position.set(0, -0.18, -0.03);
     const drum = new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.035, 0.05, 8), lam({ color: 0x3a3a40 }));
-    drum.rotation.x = -Math.PI / 2;
-    drum.position.set(0, 0.05, -0.05);
-    const grip = box(0.045, 0.13, 0.06, lam({ color: 0x4a3428 }), 0, -0.06, 0.02, false);
+    drum.position.set(0, -0.06, -0.03);
+    const grip = box(0.045, 0.13, 0.06, lam({ color: 0x4a3428 }), 0, -0.02, 0.04, false);
     grip.rotation.x = 0.25;
+    barrel.castShadow = true;
     held.add(barrel, drum, grip);
   }
-  g.add(held);
+  parent.add(held);
   g.userData.heldWeapon = held;
 }
 
